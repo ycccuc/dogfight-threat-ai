@@ -53,6 +53,21 @@ namespace DogfightThreatAI.Core.Combat
         readonly List<int> removed;
         int nextShotId;
 
+        internal delegate bool ContactTest(Vec2 from, Vec2 to, float radius, out float fraction);
+        readonly ContactTest contactTest = ProjectileBallistics.TryContact;
+
+        public static int CapacityFor(WeaponSpec weapon, int seats) =>
+            checked(seats * ((int)MathF.Ceiling(weapon.Lifetime / weapon.ShotInterval) + 2));
+
+        // 双方对局适配器保留自己的边界判定，模拟状态及推进顺序仍由本类管理。
+        internal AirCombatRound(WeaponSpec weapon, int maxHealth, float protection, ContactTest contactTest)
+            : this(weapon, 2, maxHealth, protection)
+        {
+            this.contactTest = contactTest;
+        }
+
+        internal void ClearProjectiles() => shots.Clear();
+
         public IReadOnlyList<ProjectileState> Fired => fired;
         public IReadOnlyList<int> Removed => removed;
         public IReadOnlyList<ProjectileState> Projectiles => shots;
@@ -98,7 +113,7 @@ namespace DogfightThreatAI.Core.Combat
             }
             AliveCount = seats;
 
-            ProjectileCapacity = checked(seats * ((int)MathF.Ceiling(weapon.Lifetime / weapon.ShotInterval) + 2));
+            ProjectileCapacity = CapacityFor(weapon, seats);
             shots = new List<ProjectileState>(ProjectileCapacity);
             fired = new List<ProjectileState>(seats);
             removed = new List<int>(ProjectileCapacity);
@@ -138,7 +153,10 @@ namespace DogfightThreatAI.Core.Combat
             return winner;
         }
 
-        public void Tick(float dt, AircraftCombatFrame[] aircraft)
+        public void Tick(float dt, AircraftCombatFrame[] aircraft) => Tick(dt, aircraft, null);
+
+        // 只在需要逐条回放的调用方提供缓冲区时写入事件，保持同一步中的原始顺序。
+        internal void Tick(float dt, AircraftCombatFrame[] aircraft, List<WeaponEvent> events)
         {
             if (dt <= 0f || !Finite(dt))
             {
@@ -177,6 +195,15 @@ namespace DogfightThreatAI.Core.Combat
                 if (victim >= 0 && invulnerability[victim] <= 0f)
                 {
                     Damage(victim, -shot.Velocity.Normalized);
+                    if (events != null)
+                    {
+                        Vec2 position = aircraft[victim].Current.Position;
+                        events.Add(new WeaponEvent(WeaponEventKind.Hit, victim + 1, position));
+                        if (health[victim] == 0)
+                        {
+                            events.Add(new WeaponEvent(WeaponEventKind.Destroyed, victim + 1, position));
+                        }
+                    }
                 }
 
                 if (victim >= 0 || shot.Remaining <= 0f)
@@ -201,6 +228,7 @@ namespace DogfightThreatAI.Core.Combat
                     var shot = ProjectileBallistics.Launch(weapon, ++nextShotId, i + 1, aircraft[i].Current);
                     shots.Add(shot);
                     fired.Add(shot);
+                    events?.Add(new WeaponEvent(WeaponEventKind.Fired, i + 1, shot.Position));
                     cooldown[i] = weapon.ShotInterval;
                 }
             }
@@ -266,7 +294,7 @@ namespace DogfightThreatAI.Core.Combat
                 var frame = aircraft[i];
                 Vec2 previous = frame.Previous.Position;
                 Vec2 targetEnd = previous + (frame.Current.Position - previous) * stepFraction;
-                if (ProjectileBallistics.TryContact(start - previous, end - targetEnd,
+                if (contactTest(start - previous, end - targetEnd,
                     frame.Radius + weapon.Radius, out float contact) && contact < firstContact)
                 {
                     firstContact = contact;

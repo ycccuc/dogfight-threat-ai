@@ -14,7 +14,7 @@ namespace DogfightThreatAI.Core.AI
     /// 纯 C# 机炮驾驶员：读取飞行快照，输出移动、推进和开火意图。
     /// 不修改飞行或生命状态。行为树每步重新选择优先级；路径搜索只用于远距离接近。
     /// </summary>
-    public sealed class GunnerPilot
+    public sealed class GunnerPilot : IPilot
     {
         const float DegreesToRadians = MathF.PI / 180f;
         const float RouteRefreshSeconds = .5f;
@@ -102,6 +102,18 @@ namespace DogfightThreatAI.Core.AI
             }
             _profile = profile;
             ResetDecision();
+        }
+
+        public PilotCommand Decide(in FlightState self, ReadOnlySpan<FlightState?> targets,
+            int health, bool tookHit, float dt)
+        {
+            if (targets.Length != 1)
+            {
+                throw new ArgumentException("Duel pilot requires one target slot.", nameof(targets));
+            }
+            var target = targets[0];
+            var input = Tick(self, target.GetValueOrDefault(), health > 0 && target.HasValue, dt);
+            return new PilotCommand(input, MotionCommand, WantsFire);
         }
 
         /// <param name="alive">自身和目标是否均可参与战斗；由模拟调用方提供。</param>

@@ -1,4 +1,5 @@
 using DogfightThreatAI.Core.Lobby;
+using DogfightThreatAI.Gameplay.Adapters;
 using DogfightThreatAI.Gameplay.Config;
 using DogfightThreatAI.Gameplay.InputSource;
 using DogfightThreatAI.UI.Lobby;
@@ -36,7 +37,7 @@ namespace DogfightThreatAI.Gameplay.Lobby
             _input = GetComponent<LobbyInputSource>();
             _navigation = gameObject.AddComponent<SceneNavigation>();
             _simulation = new LobbySimulation(AircraftSpecAdapter.ToSpec(data.Aircraft), data.MovementBounds,
-                data.GetSpawnPoint(0), data.Aircraft.VisualForwardOffsetDeg * Mathf.Deg2Rad);
+                data.GetSpawnPoint(0), transform.SpawnHeadingRad());
             aircraftView.SetVisualForward(data.Aircraft.VisualForwardOffsetDeg);
             hud.Present(1, data.Capacity);
             hud.ExitRequested += Exit;
@@ -58,8 +59,7 @@ namespace DogfightThreatAI.Gameplay.Lobby
             {
                 return;
             }
-            float alpha = Time.fixedDeltaTime > 0f
-                            ? Mathf.Clamp01((Time.time - Time.fixedTime) / Time.fixedDeltaTime) : 1f;
+            float alpha = SimulationTime.Interpolation();
             aircraftView.Render(_simulation.Current, _simulation.Previous, alpha, data.Aircraft.BodySprite);
             hud.PlaceLocalMarker(lobbyCamera.WorldToViewportPoint(aircraftView.RenderPosition));
         }

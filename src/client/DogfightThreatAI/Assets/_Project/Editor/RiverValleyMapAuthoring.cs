@@ -134,6 +134,7 @@ namespace DogfightThreatAI.Editor
             viewData.FindProperty("targetCamera").objectReferenceValue = Camera.main;
             viewData.ApplyModifiedPropertiesWithoutUndo();
             view.Rebuild();
+            BattleMapBindings.BindActiveScene();
             var debugGrid = UnityEngine.Object.FindObjectOfType<GridDebugView>();
             if (debugGrid != null)
             {

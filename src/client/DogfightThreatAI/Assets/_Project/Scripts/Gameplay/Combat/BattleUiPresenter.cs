@@ -1,3 +1,4 @@
+using DogfightThreatAI.Gameplay.Adapters;
 using DogfightThreatAI.Gameplay.InputSource;
 using DogfightThreatAI.UI.Battle;
 using UnityEngine;
@@ -16,18 +17,17 @@ namespace DogfightThreatAI.Gameplay.Combat
         bool _resultShown;
 
         // 创建战斗显示组件，并绑定难度、重开等界面事件。
-        public void Connect(BattleCombatController battle)
+        public void Connect(BattleCombatController battle, BattleMenuView menu)
         {
             _battle = battle;
             var root = new GameObject("Battle HUD", typeof(RectTransform));
             root.transform.SetParent(transform, false);
             _hud = root.AddComponent<BattleHudView>();
             _projectiles = gameObject.AddComponent<ProjectileView>();
-            var spec = battle.Weapon;
-            _projectiles.Build(2 * (Mathf.CeilToInt(spec.Lifetime / spec.ShotInterval) + 2));
+            _projectiles.Build(battle.Simulation.ProjectileCapacity);
             _ai = battle.Enemy.GetComponent<ChaseAiInputSource>();
             _input = battle.Player.GetComponent<WeaponInputSource>();
-            _menu = FindObjectOfType<BattleMenuView>();
+            _menu = menu;
             if (_menu != null)
             {
                 var data = battle.Difficulties;
@@ -75,7 +75,7 @@ namespace DogfightThreatAI.Gameplay.Combat
             {
                 return;
             }
-            float alpha = Time.fixedDeltaTime > 0 ? Mathf.Clamp01((Time.time - Time.fixedTime) / Time.fixedDeltaTime) : 1;
+            float alpha = SimulationTime.Interpolation();
             _projectiles.Present(_battle.Simulation.Projectiles, alpha);
         }
 

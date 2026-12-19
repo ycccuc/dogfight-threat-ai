@@ -1,10 +1,5 @@
-using System.Collections.Generic;
-using DogfightThreatAI.Core.AI;
 using DogfightThreatAI.Core.Combat;
-using DogfightThreatAI.Core.Math;
-using DogfightThreatAI.Gameplay.Combat;
 using DogfightThreatAI.Gameplay.Config;
-using DogfightThreatAI.UI.Battle;
 using Mirror;
 using UnityEngine;
 
@@ -20,6 +15,9 @@ public enum NetworkRoundPhase : byte
 [DefaultExecutionOrder(150)]
 public sealed class NetworkBattleMatch : NetworkBehaviour
 {
+    private const double ResultsSeconds = .65d;
+
+    [SerializeField] private BattleMapData battleMap;
     [SerializeField] private WeaponData weapon;
     [SerializeField] private PatrolMissionLayout patrolLayout;
     [SerializeField, Min(1)] private int maxHealth = 5;
@@ -42,40 +40,36 @@ public sealed class NetworkBattleMatch : NetworkBehaviour
     private AirCombatRound round;
     private BattleNetworkPlayer[] players;
     private AircraftCombatFrame[] frames;
-    private NetworkBattleHud hud;
-    private ProjectileView projectileView;
+    private NetworkDuelView duelView;
+    private NetworkProjectileView projectileView;
     private PatrolMission patrol;
     private NetworkPatrolView patrolView;
     private Vector3[] patrolPoses;
     private double nextPatrolSnapshot;
-    private readonly List<VisualShot> visualShots = new List<VisualShot>();
-    private readonly List<ProjectileState> renderShots = new List<ProjectileState>();
 
     public NetworkRoundPhase Phase => phase;
+    internal BattleMapData Map => battleMap;
     public bool IsCoop => patrolLayout != null;
     public int MaxHealth => IsCoop ? patrolLayout.PlayerHealth : maxHealth;
-    public bool BlocksLocalInput => IsCoop ? patrolView != null && patrolView.BlocksInput : hud != null && hud.BlocksInput;
-
-    private struct VisualShot
-    {
-        public ProjectileState State;
-        public double SpawnTime;
-    }
+    public bool BlocksLocalInput => ChatBlocksInput ||
+        (IsCoop ? patrolView != null && patrolView.BlocksInput : duelView != null && duelView.BlocksInput);
+    private static bool ChatBlocksInput =>
+        NetworkManager.singleton is DogfightNetworkManager manager && manager.ChatBlocksInput;
 
     public override void OnStartServer()
     {
         var manager = NetworkManager.singleton as DogfightNetworkManager;
-        if (manager == null || manager.BattleSeatCount < 2 ||
+        if (manager == null || manager.BattleSeatCount < 2 || battleMap == null ||
             (IsCoop ? !patrolLayout.IsConfigured : weapon == null))
         {
-            Debug.LogError("联机战斗缺少有效席位或机炮配置。", this);
+            Debug.LogError("联机战斗缺少地图、有效席位或对局配置。", this);
             return;
         }
 
         int seats = manager.BattleSeatCount;
         if (IsCoop)
         {
-            patrol = patrolLayout.CreateMission(seats);
+            patrol = patrolLayout.CreateMission(battleMap.Arena, seats);
             round = patrol.Combat;
             patrolPlayers = seats;
             patrolPoses = new Vector3[patrol.EnemyCount];
@@ -93,7 +87,7 @@ public sealed class NetworkBattleMatch : NetworkBehaviour
         manager.RegisterBattle(this);
         for (int seat = 1; seat <= seats; seat++)
         {
-            if (!manager.IsBattleSeatConnected(seat))
+            if (!manager.IsBattleSeatConnected(seat) && !manager.IsBattleSeatReserved(seat))
             {
                 round.Forfeit(seat);
             }
@@ -111,34 +105,25 @@ public sealed class NetworkBattleMatch : NetworkBehaviour
 
         var manager = NetworkManager.singleton;
         var spec = cannon.ToSpec();
-        projectileView = gameObject.AddComponent<ProjectileView>();
-        projectileView.Build((IsCoop ? patrolPlayers + patrolHealth.Count : manager.maxConnections) *
-            (Mathf.CeilToInt(spec.Lifetime / spec.ShotInterval) + 2));
+        int seats = IsCoop ? patrolPlayers + patrolHealth.Count : manager.maxConnections;
+        projectileView = new NetworkProjectileView(gameObject, AirCombatRound.CapacityFor(spec, seats));
 
         if (IsCoop)
         {
-            patrolView = new NetworkPatrolView(transform, patrolLayout, ReturnToLobby, LeaveSession);
+            patrolView = new NetworkPatrolView(transform, patrolLayout, battleMap.Arena, patrolPlayers, LeaveSession);
             return;
         }
-        var root = new GameObject("Network battle HUD", typeof(RectTransform));
-        hud = root.AddComponent<NetworkBattleHud>();
-        hud.Build(LeaveSession, ReturnToLobby);
+        duelView = new NetworkDuelView(manager.maxConnections, LeaveSession, () => ChatBlocksInput);
     }
 
     public override void OnStopClient()
     {
-        visualShots.Clear();
-        renderShots.Clear();
         patrolView?.Dispose();
         patrolView = null;
-        if (hud != null)
-        {
-            Destroy(hud.gameObject);
-        }
-        if (projectileView != null)
-        {
-            projectileView.Present(renderShots, 1f);
-        }
+        duelView?.Dispose();
+        duelView = null;
+        projectileView?.Clear();
+        projectileView = null;
     }
 
     [Server]
@@ -169,12 +154,21 @@ public sealed class NetworkBattleMatch : NetworkBehaviour
     [ServerCallback]
     private void FixedUpdate()
     {
-        if (round == null || phase == NetworkRoundPhase.Finished)
+        if (round == null)
         {
             return;
         }
 
         double now = NetworkTime.time;
+        if (phase == NetworkRoundPhase.Finished)
+        {
+            if (now >= deadline && NetworkManager.singleton is DogfightNetworkManager manager)
+            {
+                manager.ReturnFinishedBattleToLobby(this);
+            }
+            return;
+        }
+
         if (phase == NetworkRoundPhase.Waiting)
         {
             int loaded = 0;
@@ -188,7 +182,9 @@ public sealed class NetworkBattleMatch : NetworkBehaviour
                 {
                     loaded++;
                 }
-                else if (now >= deadline)
+                else if (now >= deadline &&
+                    !(NetworkManager.singleton is DogfightNetworkManager manager &&
+                        manager.IsBattleSeatReserved(i + 1)))
                 {
                     round.Forfeit(i + 1);
                     if (players[i] != null)
@@ -272,6 +268,7 @@ public sealed class NetworkBattleMatch : NetworkBehaviour
         {
             winner = round.WinnerByHealth();
         }
+        deadline = NetworkTime.time + ResultsSeconds;
         phase = NetworkRoundPhase.Finished;
     }
 
@@ -301,19 +298,7 @@ public sealed class NetworkBattleMatch : NetworkBehaviour
         {
             var player = players[i];
             if (player == null) continue;
-            var contact = PatrolContact.None;
-            for (int enemy = 0; enemy < patrol.EnemyCount; enemy++)
-            {
-                if (patrolHealth[enemy] <= 0) continue;
-                var seen = patrol.EnemyContactFor(enemy, i + 1);
-                if (seen == PatrolContact.Confirmed)
-                {
-                    contact = seen;
-                    break;
-                }
-                if (seen > contact) contact = seen;
-            }
-            player.ApplyPatrolStatus(round.Cooldown01(i + 1), contact);
+            player.ApplyPatrolStatus(round.Cooldown01(i + 1), patrol.ContactForPlayer(i + 1));
         }
         foreach (var hit in round.Collisions)
         {
@@ -327,16 +312,51 @@ public sealed class NetworkBattleMatch : NetworkBehaviour
             return;
         }
         nextPatrolSnapshot = now + .05;
+        UpdatePatrolPoses();
+        RpcPatrolPoses(now, patrolPoses);
+    }
+
+    private void UpdatePatrolPoses()
+    {
         for (int i = 0; i < patrolPoses.Length; i++)
         {
             var frame = patrol.EnemyFrame(i).Current;
             patrolPoses[i] = new Vector3(frame.Position.X, frame.Position.Y, frame.Heading * Mathf.Rad2Deg);
         }
-        RpcPatrolPoses(now, patrolPoses);
     }
 
     [ClientRpc(channel = Channels.Unreliable)]
     private void RpcPatrolPoses(double now, Vector3[] poses) => patrolView?.ReceivePoses(now, poses);
+
+    [Server]
+    internal void SendBattleSnapshot(NetworkConnectionToClient connection)
+    {
+        double now = NetworkTime.time;
+        if (patrol != null)
+        {
+            UpdatePatrolPoses();
+            TargetPatrolPoses(connection, now, patrolPoses);
+        }
+        if (round == null || phase != NetworkRoundPhase.Fighting)
+        {
+            return;
+        }
+        foreach (var shot in round.Projectiles)
+        {
+            TargetExistingShot(connection, shot.Id, shot.OwnerId,
+                new Vector2(shot.Position.X, shot.Position.Y),
+                new Vector2(shot.Velocity.X, shot.Velocity.Y), shot.Remaining, now);
+        }
+    }
+
+    [TargetRpc]
+    private void TargetPatrolPoses(NetworkConnectionToClient connection, double now, Vector3[] poses) =>
+        patrolView?.ReceivePoses(now, poses);
+
+    [TargetRpc]
+    private void TargetExistingShot(NetworkConnectionToClient connection, int id, int owner,
+        Vector2 position, Vector2 velocity, float remaining, double time) =>
+        projectileView?.Add(id, owner, position, velocity, remaining, time);
 
     [ClientRpc]
     private void RpcPatrolCollision(uint playerId, int enemyIndex, Vector2 point)
@@ -357,39 +377,16 @@ public sealed class NetworkBattleMatch : NetworkBehaviour
     }
 
     [ClientRpc]
-    private void RpcLaunchShot(int id, int owner, Vector2 position, Vector2 velocity, float lifetime, double time)
-    {
-        visualShots.Add(new VisualShot
-        {
-            SpawnTime = time,
-            State = new ProjectileState
-            {
-                Id = id,
-                OwnerId = owner,
-                Position = new Vec2(position.x, position.y),
-                Velocity = new Vec2(velocity.x, velocity.y),
-                Remaining = lifetime
-            }
-        });
-    }
+    private void RpcLaunchShot(int id, int owner, Vector2 position, Vector2 velocity, float lifetime, double time) =>
+        projectileView?.Add(id, owner, position, velocity, lifetime, time);
 
     [ClientRpc]
-    private void RpcRemoveShot(int id)
-    {
-        for (int i = 0; i < visualShots.Count; i++)
-        {
-            if (visualShots[i].State.Id == id)
-            {
-                visualShots.RemoveAt(i);
-                return;
-            }
-        }
-    }
+    private void RpcRemoveShot(int id) => projectileView?.Remove(id);
 
     [ClientCallback]
     private void LateUpdate()
     {
-        if (hud == null && patrolView == null)
+        if (duelView == null && patrolView == null)
         {
             return;
         }
@@ -398,48 +395,21 @@ public sealed class NetworkBattleMatch : NetworkBehaviour
         {
             NetworkClient.localPlayer.TryGetComponent(out local);
         }
+        int seconds = Mathf.Max(0, Mathf.CeilToInt((float)(deadline - NetworkTime.time)));
+        float returnProgress = phase == NetworkRoundPhase.Finished
+            ? Mathf.Clamp01(1f - (float)((deadline - NetworkTime.time) / ResultsSeconds)) : 0f;
         if (IsCoop)
         {
             float elapsed = phase == NetworkRoundPhase.Finished ? patrolDuration :
                 phase == NetworkRoundPhase.Waiting ? 0f : Mathf.Max(0f, (float)(NetworkTime.time - patrolStartedAt));
-            patrolView.Present(phase, local, patrolHealth, patrolSectors, patrolRecords, patrolWon, elapsed);
+            patrolView.Present(phase, local, patrolHealth, patrolSectors, patrolRecords, patrolWon, elapsed,
+                aliveCount, returnProgress);
         }
         else
         {
-            int seconds = Mathf.Max(0, Mathf.CeilToInt((float)(deadline - NetworkTime.time)));
-            hud.Present((int)phase, local != null ? local.Health : -1, maxHealth,
-                aliveCount, seconds, winner, local != null ? local.Seat : 0,
-                NetworkManager.singleton is DogfightNetworkManager manager && manager.IsLocalRoomOwner);
+            duelView.Present(phase, local, maxHealth, aliveCount, seconds, winner, returnProgress);
         }
-
-        renderShots.Clear();
-        if (phase == NetworkRoundPhase.Finished)
-        {
-            visualShots.Clear();
-        }
-        else
-        {
-            double now = NetworkTime.time;
-            for (int i = visualShots.Count - 1; i >= 0; i--)
-            {
-                var shot = visualShots[i];
-                float age = (float)(now - shot.SpawnTime);
-                if (age >= shot.State.Remaining)
-                {
-                    visualShots.RemoveAt(i);
-                }
-                else if (age >= 0f)
-                {
-                    var state = shot.State;
-                    state.Position += state.Velocity * age;
-                    state.PreviousPosition = state.Position;
-                    bool friendly = IsCoop ? state.OwnerId <= patrolPlayers : local != null && state.OwnerId == local.Seat;
-                    state.OwnerId = friendly ? 1 : 2;
-                    renderShots.Add(state);
-                }
-            }
-        }
-        projectileView.Present(renderShots, 1f);
+        projectileView.Present(NetworkTime.time, phase, IsCoop, patrolPlayers, local != null ? local.Seat : 0);
     }
 
     private void LeaveSession()
@@ -447,14 +417,6 @@ public sealed class NetworkBattleMatch : NetworkBehaviour
         if (NetworkManager.singleton is DogfightNetworkManager manager)
         {
             manager.LeaveSession();
-        }
-    }
-
-    private void ReturnToLobby()
-    {
-        if (NetworkManager.singleton is DogfightNetworkManager manager)
-        {
-            manager.ReturnToLobby(this);
         }
     }
 }

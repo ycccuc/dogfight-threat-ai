@@ -15,6 +15,12 @@ namespace DogfightThreatAI.Core.AI
     /// <summary>感知只在视锥内积累确认。失联时保留最后一次确认的飞行状态。</summary>
     public sealed class PatrolPerception
     {
+        const float HearingClueSeconds = 3f;
+        const float VisualClueSeconds = 1.4f;
+        const float ClueCellSize = 4f;
+        const float EvidenceAfterLoss = .45f;
+        const float EvidenceDecayPerSecond = .8f;
+
         readonly float range;
         readonly float coneDot;
         readonly float searchSeconds;
@@ -27,6 +33,9 @@ namespace DogfightThreatAI.Core.AI
         public FlightState LastSeen { get; private set; }
         public Vec2 Clue { get; private set; }
         public float TimeSinceSeen => searchSeconds - memoryRemaining;
+
+        internal static int Priority(PatrolContact contact) => contact == PatrolContact.Confirmed ? 3 :
+            contact == PatrolContact.Lost ? 2 : contact == PatrolContact.Suspicious ? 1 : 0;
 
         public PatrolPerception(float range, float halfAngleDegrees, float searchSeconds)
         {
@@ -44,7 +53,7 @@ namespace DogfightThreatAI.Core.AI
         public void Hear(Vec2 origin)
         {
             Clue = CoarsePosition(origin);
-            clueRemaining = 3f;
+            clueRemaining = HearingClueSeconds;
             if (Contact == PatrolContact.None)
             {
                 Contact = PatrolContact.Suspicious;
@@ -53,36 +62,27 @@ namespace DogfightThreatAI.Core.AI
 
         public void Observe(in FlightState self, FlightState? observation, float dt)
         {
-            FlightState target = observation.GetValueOrDefault();
-            var offset = target.Position - self.Position;
-            float distance = offset.Magnitude;
-            float dot = distance > .001f ? Vec2.Dot(self.Forward, offset / distance) : 1f;
-            bool visible = observation.HasValue && distance <= range && dot >= coneDot;
-
-            if (visible)
+            if (observation.HasValue && InSight(self, observation.Value.Position, out float distance, out float dot))
             {
-                float closeness = 1f - distance / range;
-                float alignment = MathF.Min(1f, (dot - coneDot) / (1f - coneDot));
-                visualEvidence = MathF.Min(1f, visualEvidence +
-                    dt * (.65f + 1.65f * closeness + .8f * alignment));
+                AccumulateEvidence(distance, dot, dt);
                 if (visualEvidence >= 1f || Contact == PatrolContact.Confirmed)
                 {
-                    LastSeen = target;
+                    LastSeen = observation.Value;
                     memoryRemaining = searchSeconds;
                     Contact = PatrolContact.Confirmed;
                     return;
                 }
-                Clue = CoarsePosition(target.Position);
-                clueRemaining = 1.4f;
+                Clue = CoarsePosition(observation.Value.Position);
+                clueRemaining = VisualClueSeconds;
             }
             else
             {
-                // 断开观测后无法偷读真实位置。重新进入视锥仍需要一段确认时间。
+                // 失联后保留部分证据，重回视锥时仍需确认。
                 if (Contact == PatrolContact.Confirmed)
                 {
-                    visualEvidence = .45f;
+                    visualEvidence = EvidenceAfterLoss;
                 }
-                visualEvidence = MathF.Max(0f, visualEvidence - dt * .8f);
+                visualEvidence = MathF.Max(0f, visualEvidence - dt * EvidenceDecayPerSecond);
             }
 
             memoryRemaining = MathF.Max(0f, memoryRemaining - dt);
@@ -91,7 +91,33 @@ namespace DogfightThreatAI.Core.AI
                 clueRemaining > 0f ? PatrolContact.Suspicious : PatrolContact.None;
         }
 
-        static Vec2 CoarsePosition(Vec2 point) =>
-            new Vec2(MathF.Floor(point.X / 4f) * 4f + 2f, MathF.Floor(point.Y / 4f) * 4f + 2f);
+        bool InSight(in FlightState self, Vec2 position, out float distance, out float dot)
+        {
+            var offset = position - self.Position;
+            distance = offset.Magnitude;
+            dot = 1f;
+            if (!(distance <= range))
+            {
+                return false;
+            }
+            if (distance > .001f)
+            {
+                dot = Vec2.Dot(self.Forward, offset / distance);
+            }
+            return dot >= coneDot;
+        }
+
+        void AccumulateEvidence(float distance, float dot, float dt)
+        {
+            float closeness = 1f - distance / range;
+            float alignment = MathF.Min(1f, (dot - coneDot) / (1f - coneDot));
+            visualEvidence = MathF.Min(1f, visualEvidence +
+                dt * (.65f + 1.65f * closeness + .8f * alignment));
+        }
+
+        static float CellCenter(float value) =>
+            MathF.Floor(value / ClueCellSize) * ClueCellSize + ClueCellSize * .5f;
+
+        static Vec2 CoarsePosition(Vec2 point) => new Vec2(CellCenter(point.X), CellCenter(point.Y));
     }
 }

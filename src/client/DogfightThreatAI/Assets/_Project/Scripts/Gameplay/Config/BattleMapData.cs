@@ -1,3 +1,5 @@
+using DogfightThreatAI.Core.Math;
+using DogfightThreatAI.Gameplay.Adapters;
 using UnityEngine;
 
 namespace DogfightThreatAI.Gameplay.Config
@@ -18,6 +20,7 @@ namespace DogfightThreatAI.Gameplay.Config
         public int Height => height;
         public float TileWorldSize => tileWorldSize;
         public Vector2 WorldSize => new Vector2(width, height) * tileWorldSize;
+        public Bounds2D Arena => Bounds2D.Centered(WorldSize.ToCore() * .5f);
         public TextAsset Layout => layout;
         public Sprite[] Palette => palette;
 

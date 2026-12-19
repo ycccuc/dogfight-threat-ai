@@ -1,8 +1,10 @@
 # Player 移动：架构与落地说明
 
+2026-12-13 更新。出生点的局部 +Y 决定初始飞行方向，旋转出生点可改变航向。机型的 VisualForwardOffsetDeg 只用于校正贴图。已绑定地图的关卡从 BattleMapData.Arena 取得飞行边界，手动半尺寸仅用于无地图场景。
+
 适用版本：Unity 2022.3.62f3c1
 
-最后更新：2026-10-25
+最后更新：2026-12-13
 
 相关文档：[架构约定.md](架构约定.md)、[AI原型交接](../04-manuals/AI原型交接.md)、[集成验证](../03-test/场景改名与上游集成验证.md)、[集成前提交验证摘要](../03-test/evidence/chase-ai-prototype/handoff-validation.md)
 
@@ -215,7 +217,7 @@ Drag 的半衰期可由 `ln(2) / drag` 估算。当前值 0.1 对应约 6.9 秒�
 ## 七、已知问题与后续调整
 
 1. Legacy Input 可能被禁用。工程安装了 Input System 包。若 `Project Settings → Player → Active Input Handling` 只勾选 `Input System Package (New)`，`KeyboardInputSource` 中的 `Input.GetKey` 会运行时报错。应改为 `Both`，修改后需要重启编辑器。
-2. 边界逻辑目前仍在 `FlightModel` 内。后续会移入独立的 `ArenaRule`，并由 `ArenaConfig` 提供参数。
+2. 边界约束仍由 `FlightModel` 执行。已接线场景统一从 `BattleMapData` 提供范围。
 3. `PlayerView` 必须位于 `Art` 子物体。若出现画面抖动，应先检查这一点。
 4. 当前为单机结构。后续引入 `BattleSimulation` 与 `Bootstrap` 后，`PlayerController` 会拆分为负责接线的 `AircraftAgent` 和负责推进模拟的 `BattleSimulation`。`FlightModel` 本身不需要修改。
 5. 联机阶段计划将 `FlightModel` 原样用于逻辑服务器。任何对 Unity 的依赖都会破坏这一计划，因此 Core 程序集保持 `noEngineReferences: true`。

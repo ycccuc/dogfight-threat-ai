@@ -29,8 +29,12 @@ namespace DogfightThreatAI.UI.Battle
         GameObject combat;
         GameObject overlay;
         RectTransform card;
+        RectTransform panelFooter;
+        AircraftPickerView briefingPicker;
         Text heading;
         Text description;
+        GameObject returnNotice;
+        CanvasGroup overlayFade;
         Text primaryLabel;
         Button primary;
         Button retry;
@@ -60,6 +64,8 @@ namespace DogfightThreatAI.UI.Battle
         const float CannonBarWidth = 140f;
         const float IntroHold = 6f;
         const float IntroFade = 1.25f;
+        const float PanelHeight = 540f;
+        const float FooterTop = 338f;
 
         public void Build(string[] sectorNames, Vector2[] normalizedCenters,
             string[] pickupNames, Vector2[] pickupPositions, Action retryMission, Action leave)
@@ -120,22 +126,40 @@ namespace DogfightThreatAI.UI.Battle
                 0, 0, 0, 0, true);
             MenuUi.Fill(shade.rectTransform);
             overlay = shade.gameObject;
+            overlayFade = overlay.AddComponent<CanvasGroup>();
             BuildJournal(shade.transform, pickupNames);
-            card = MenuUi.Image("Panel card", shade.transform, Panel, 0, 0, 720, 540).rectTransform;
+            card = MenuUi.Image("Panel card", shade.transform, Panel, 0, 0, 720, PanelHeight).rectTransform;
             card.anchorMin = card.anchorMax = card.pivot = new Vector2(.5f, .5f);
             card.anchoredPosition = Vector2.zero;
-            MenuUi.Image("Panel edge", card, Amber, 0, 0, 3, 540);
+            var edge = MenuUi.Image("Panel edge", card, Amber, 0, 0, 3, PanelHeight).rectTransform;
+            edge.anchorMin = Vector2.zero;
+            edge.anchorMax = Vector2.up;
+            edge.offsetMin = Vector2.zero;
+            edge.offsetMax = new Vector2(3, 0);
             ui.Text("Mission index", card, "作 战 档 案   /   0 1", 20, 44, 27, 632, 36, Amber);
             heading = ui.Text("Panel title", card, "", 60, 44, 72, 632, 95);
             description = ui.Text("Brief", card, "", 26, 44, 165, 622, 161, MenuUi.Muted);
-            MenuUi.Image("Rule", card, new Color32(92, 100, 89, 220), 44, 338, 632, 1);
-            primary = ui.Button("Primary action", card, "出击", 30, 44, 359, 632, 53,
+            returnNotice = ui.Text("Return to lobby notice", card, "返回大厅", 25, 44, FooterTop + 21, 622, 53, Amber).gameObject;
+            returnNotice.SetActive(false);
+            panelFooter = MenuUi.Rect("Panel actions", card, 0, FooterTop, 720, PanelHeight - FooterTop);
+            MenuUi.Image("Rule", panelFooter, new Color32(92, 100, 89, 220), 44, 0, 632, 1);
+            primary = ui.Button("Primary action", panelFooter, "出击", 30, 44, 21, 632, 53,
                 () => primaryAction?.Invoke());
             primaryLabel = primary.GetComponentInChildren<Text>();
-            retry = ui.Button("Retry mission", card, "重新出击", 28, 44, 411, 632, 52,
-                () => retryMission());
-            exit = ui.Button("Return to main menu", card, "返回主菜单", 28, 44, 463, 632, 52,
+            retry = ui.Button("Retry mission", panelFooter, "重新出击", 28, 44, 73, 632, 52,
+                () => retryMission?.Invoke());
+            exit = ui.Button("Return to main menu", panelFooter, "返回主菜单", 28, 44, 125, 632, 52,
                 () => leave());
+        }
+
+        public AircraftPickerView AddBriefingPicker(AircraftPickerView prefab)
+        {
+            briefingPicker = Instantiate(prefab, card, false);
+            var rect = (RectTransform)briefingPicker.transform;
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(.5f, 1f);
+            rect.anchoredPosition = new Vector2(0, -FooterTop);
+            briefingPicker.gameObject.SetActive(false);
+            return briefingPicker;
         }
 
         void BuildChart(RectTransform layer, Vector2[] centers, Vector2[] pickups)
@@ -252,7 +276,7 @@ namespace DogfightThreatAI.UI.Battle
         {
             ShowPanel("河谷清剿",
                 $"击毁全部 {enemyCount} 架敌机。蓝标是可选的侦察记录。\nWASD 飞行 · J / 左键开火\n空格 短冲 · Shift 持续推进\nTAB 空域图 · ESC 暂停",
-                "出击", deploy, false);
+                "出击", deploy, false, showAircraftPicker: true);
             combat.SetActive(false);
         }
 
@@ -260,7 +284,6 @@ namespace DogfightThreatAI.UI.Battle
 
         public void UseNetworkLabels()
         {
-            retry.GetComponentInChildren<Text>().text = "带队返回大厅";
             exit.GetComponentInChildren<Text>().text = "退出联机";
         }
 
@@ -274,27 +297,53 @@ namespace DogfightThreatAI.UI.Battle
             ShowPanel("合作清剿", "打开任务菜单期间，战斗继续进行。", "继续飞行", resume, false, true);
 
         public void ShowResult(bool won, int kills, int total, float seconds, int collected, int pickupCount,
-            bool allowRetry = true)
+            bool autoReturn = false)
         {
             int time = Mathf.FloorToInt(seconds);
             ShowPanel(won ? "任务完成" : "任务失败",
                 $"击毁敌机  {kills} / {total}\n侦察记录  {collected} / {pickupCount}\n任务时间  {time / 60:00}:{time % 60:00}",
-                "重新出击", null, allowRetry);
+                "重新出击", null, !autoReturn, showActions: !autoReturn);
+            returnNotice.SetActive(autoReturn);
             combat.SetActive(false);
         }
 
-        void ShowPanel(string title, string text, string actionText, Action action, bool allowRetry, bool showJournal = false)
+        public void PresentNetworkReturnTransition(float progress)
+        {
+            float close = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.26f, 1f, progress));
+            overlayFade.alpha = 1f - close;
+            card.localScale = Vector3.one * Mathf.Lerp(1f, .84f, close);
+        }
+
+        void ShowPanel(string title, string text, string actionText, Action action, bool allowRetry,
+            bool showJournal = false, bool showAircraftPicker = false, bool showActions = true)
         {
             overlay.SetActive(true);
+            returnNotice.SetActive(false);
+            overlayFade.alpha = 1f;
+            card.localScale = Vector3.one;
+            panelFooter.gameObject.SetActive(showActions);
             journal.SetActive(showJournal);
             card.anchorMin = card.anchorMax = new Vector2(showJournal ? .65f : .5f, .5f);
             card.anchoredPosition = Vector2.zero;
+            bool hasPicker = showAircraftPicker && briefingPicker != null;
+            if (briefingPicker != null)
+            {
+                briefingPicker.gameObject.SetActive(hasPicker);
+            }
+            float extraHeight = hasPicker ? ((RectTransform)briefingPicker.transform).rect.height + 16f : 0f;
+            card.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, PanelHeight + extraHeight);
+            panelFooter.anchoredPosition = new Vector2(0, -FooterTop - extraHeight);
             heading.text = title;
             description.text = text;
             primaryLabel.text = actionText;
             primaryAction = action;
             primary.gameObject.SetActive(action != null);
             retry.gameObject.SetActive(allowRetry);
+            if (!showActions)
+            {
+                EventSystem.current?.SetSelectedGameObject(null);
+                return;
+            }
             if (showJournal)
             {
                 if (allowRetry)
@@ -305,6 +354,10 @@ namespace DogfightThreatAI.UI.Battle
                 {
                     MenuUi.Navigation(taskToggle, collectionToggle, primary, exit);
                 }
+            }
+            else if (hasPicker)
+            {
+                MenuUi.Navigation(briefingPicker.PreviousButton, briefingPicker.NextButton, primary, exit);
             }
             else if (action == null)
             {

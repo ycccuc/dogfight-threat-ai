@@ -12,9 +12,11 @@ namespace DogfightThreatAI.UI.Battle
         private Text stats;
         private Text title;
         private Text details;
+        private RectTransform resultCard;
+        private CanvasGroup menuFade;
         private GameObject menu;
-        private Button returnButton;
         private GameObject resumeButton;
+        private GameObject leaveButton;
         private bool menuOpen;
         private int phase = -1;
         private int health = int.MinValue;
@@ -22,11 +24,13 @@ namespace DogfightThreatAI.UI.Battle
         private int seconds = -1;
         private int winner = -1;
         private int seat = -1;
-        private bool canReturnToLobby;
+        private string spectatorLabel;
+        private Func<bool> keyboardBlocked;
         public bool BlocksInput => menuOpen || phase != 1;
 
-        public void Build(Action leave, Action returnToLobby)
+        public void Build(Action leave, Func<bool> blocksKeyboard)
         {
+            keyboardBlocked = blocksKeyboard;
             var canvas = gameObject.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvas.sortingOrder = 30;
@@ -54,27 +58,35 @@ namespace DogfightThreatAI.UI.Battle
                 0, 0, 0, 0, true);
             MenuUi.Fill(overlay.rectTransform);
             menu = overlay.gameObject;
+            menuFade = menu.AddComponent<CanvasGroup>();
             var card = MenuUi.Image("Match card", overlay.transform, new Color(.045f, .065f, .052f, 1f),
                 0, 0, 560, 340);
             card.rectTransform.anchorMin = card.rectTransform.anchorMax = new Vector2(.5f, .5f);
             card.rectTransform.pivot = new Vector2(.5f, .5f);
             card.rectTransform.anchoredPosition = Vector2.zero;
+            resultCard = card.rectTransform;
             title = ui.Text("Title", card.transform, "", 46, 40, 24, 480, 68);
             details = ui.Text("Details", card.transform, "", 24, 40, 104, 480, 72, MenuUi.Muted);
             resumeButton = ui.Button("Resume", card.transform, "继续飞行", 28,
                 32, 191, 496, 56, () => menuOpen = false).gameObject;
-            returnButton = ui.Button("Lobby", card.transform, "带所有人返回大厅", 28,
-                32, 191, 496, 56, () => returnToLobby());
-            ui.Button("Leave", card.transform, "退出联机", 28,
-                32, 254, 496, 56, () => leave());
+            leaveButton = ui.Button("Leave", card.transform, "退出联机", 28,
+                32, 254, 496, 56, () => leave()).gameObject;
             RefreshMenu();
         }
 
+        public void PresentReturnTransition(float progress)
+        {
+            float close = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.26f, 1f, progress));
+            menuFade.alpha = 1f - close;
+            resultCard.localScale = Vector3.one * Mathf.Lerp(1f, .84f, close);
+        }
+
         public void Present(int currentPhase, int currentHealth, int maxHealth, int currentAlive,
-            int remaining, int winningSeat, int localSeat, bool allowReturnToLobby)
+            int remaining, int winningSeat, int localSeat, string watching)
         {
             if (phase == currentPhase && health == currentHealth && alive == currentAlive &&
-                seconds == remaining && winner == winningSeat && seat == localSeat && canReturnToLobby == allowReturnToLobby)
+                seconds == remaining && winner == winningSeat && seat == localSeat &&
+                spectatorLabel == watching)
             {
                 return;
             }
@@ -84,7 +96,7 @@ namespace DogfightThreatAI.UI.Battle
             seconds = remaining;
             winner = winningSeat;
             seat = localSeat;
-            canReturnToLobby = allowReturnToLobby;
+            spectatorLabel = watching;
 
             if (phase == 0)
             {
@@ -96,7 +108,7 @@ namespace DogfightThreatAI.UI.Battle
             }
             else
             {
-                string local = health <= 0 ? "已击毁 · 观战" : $"机体 {health} / {maxHealth}";
+                string local = spectatorLabel ?? (health <= 0 ? "已击毁 · 观战" : $"机体 {health} / {maxHealth}");
                 stats.text = $"{local}\n剩余 {alive} 人   {seconds / 60:00}:{seconds % 60:00}";
             }
             RefreshMenu();
@@ -104,7 +116,7 @@ namespace DogfightThreatAI.UI.Battle
 
         private void Update()
         {
-            if (phase != 2 && Application.isFocused && Input.GetKeyDown(KeyCode.Escape))
+            if (phase != 2 && Application.isFocused && !keyboardBlocked() && Input.GetKeyDown(KeyCode.Escape))
             {
                 menuOpen = !menuOpen;
             }
@@ -123,17 +135,16 @@ namespace DogfightThreatAI.UI.Battle
                 return;
             }
             resumeButton.SetActive(!finished);
-            returnButton.gameObject.SetActive(finished && canReturnToLobby);
+            leaveButton.SetActive(!finished);
             if (finished)
             {
-                title.text = winner == 0 ? "平局" : winner == seat ? "胜利" : "战败";
-                details.text = canReturnToLobby ? "可以返回大厅，再准备下一局。" : "等待房主返回大厅，或退出联机。";
+                title.text = winner == 0 ? "平局" : seat == 0 ? $"{winner} 号机获胜" : winner == seat ? "胜利" : "战败";
+                details.text = "返回大厅";
             }
             else
             {
                 title.text = "联机菜单";
-                details.text = canReturnToLobby ? "打开菜单不会暂停对局。独立服会在玩家离开后继续运行。"
-                    : "退出后返回主菜单。打开菜单时，对局仍在继续。";
+                details.text = "退出后返回主菜单。打开菜单时，对局仍在继续。";
             }
         }
     }

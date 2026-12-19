@@ -5,7 +5,8 @@ public enum SessionAction : byte
 {
     StartVersus,
     StartCoop,
-    ReturnToLobby
+    ReturnToLobby, // 保留旧协议编号，服务器已统一调度返厅。
+    Leave
 }
 
 public struct SessionRequestMessage : NetworkMessage
@@ -20,4 +21,17 @@ public struct SessionStateMessage : NetworkMessage
     public bool CanStartMatch;
     public int PlayerCount;
     public int ReadyCount;
+}
+
+public struct RoomChatRequest : NetworkMessage
+{
+    public string Text;
+}
+
+public struct RoomChatMessage : NetworkMessage
+{
+    public string Text;
+    public int SenderNumber;
+    public bool IsLocalSender;
+    public bool IsSpectator;
 }

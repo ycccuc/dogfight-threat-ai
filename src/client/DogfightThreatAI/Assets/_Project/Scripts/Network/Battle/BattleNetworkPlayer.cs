@@ -1,12 +1,12 @@
 using Mirror;
 using UnityEngine;
-using UnityEngine.EventSystems;
 using DogfightThreatAI.Core.AI;
 using DogfightThreatAI.Core.Combat;
 using DogfightThreatAI.Core.Flight;
 using DogfightThreatAI.Core.Input;
 using DogfightThreatAI.Core.Math;
 using DogfightThreatAI.Core.World;
+using DogfightThreatAI.Gameplay.Adapters;
 using DogfightThreatAI.Gameplay.Combat;
 using DogfightThreatAI.Gameplay.Config;
 using DogfightThreatAI.Gameplay.InputSource;
@@ -18,11 +18,11 @@ using DogfightThreatAI.Gameplay.View;
 public sealed class BattleNetworkPlayer : NetworkBehaviour
 {
     [SerializeField] private AircraftData aircraft;
-    [SerializeField] private Vector2 arenaHalfSize =
-        new Vector2(200f, 150f);
     [SerializeField, Min(.01f)] private float hitRadius = .4f;
+    [SerializeField] private SpriteRenderer allyMarker;
 
     [SyncVar] private int seat;
+    [SyncVar] private byte aircraftId;
     [SyncVar(hook = nameof(OnHealthChanged))] private int health;
     [SyncVar] private VisiblePropulsionCue propulsionCue;
     [SyncVar] private byte speedTenths;
@@ -30,18 +30,21 @@ public sealed class BattleNetworkPlayer : NetworkBehaviour
     [SyncVar] private byte cannonPercent = 100;
     [SyncVar] private PatrolContact patrolContact;
     public int Seat => seat;
+    public byte AircraftId => aircraftId;
     public int Health => health;
     public bool ServerFlightReady => serverInitialized;
     public float BoostEnergy01 => boostPercent / 100f;
     public float CannonReady01 => cannonPercent / 100f;
     public PatrolContact PatrolContact => patrolContact;
     public Vector3 RenderPosition => visual.position;
+    internal Transform RenderTarget => visual;
 
     private FlightModel model;
     private FlightState state;
     private FlightState previousState;
     private Transform visual;
     private SpriteRenderer visualRenderer;
+    private Vector3 allyMarkerOffset;
     private Color aircraftColor;
     private NetworkBattleMatch match;
     private WeaponInputSource weaponInput;
@@ -84,12 +87,17 @@ public sealed class BattleNetworkPlayer : NetworkBehaviour
         visualRenderer.sortingLayerID = source.sortingLayerID;
         visualRenderer.sortingOrder = source.sortingOrder;
         source.enabled = false;
+        if (allyMarker != null)
+        {
+            allyMarkerOffset = allyMarker.transform.localPosition;
+        }
     }
 
-    internal void AssignSeat(NetworkBattleMatch battle, int assignedSeat)
+    internal void AssignSeat(NetworkBattleMatch battle, int assignedSeat, byte selectedAircraft)
     {
         match = battle;
         seat = assignedSeat;
+        aircraftId = selectedAircraft;
         health = battle.MaxHealth;
     }
 
@@ -114,6 +122,12 @@ public sealed class BattleNetworkPlayer : NetworkBehaviour
         return new AircraftCombatFrame(previousState, state, hitRadius, fire);
     }
 
+    internal void StopServerInput()
+    {
+        serverInput = new FlightInput(-1f, 0f);
+        firePending = dashPending = holdPending = holdServer = false;
+    }
+
     public override void OnStartClient()
     {
         base.OnStartClient();
@@ -122,6 +136,14 @@ public sealed class BattleNetworkPlayer : NetworkBehaviour
             match = FindObjectOfType<NetworkBattleMatch>();
         }
         visualRenderer.enabled = health > 0;
+        if (NetworkManager.singleton is DogfightNetworkManager manager && manager.AircraftAppearances != null)
+        {
+            var entry = manager.AircraftAppearances.Find(aircraftId);
+            if (entry != null)
+            {
+                visualRenderer.sprite = entry.Sprite;
+            }
+        }
         propulsion = gameObject.AddComponent<PlayerPropulsionView>();
         propulsion.Build(visualRenderer);
     }
@@ -135,15 +157,13 @@ public sealed class BattleNetworkPlayer : NetworkBehaviour
     {
         base.OnStartServer();
 
-        if (aircraft == null ||
-            arenaHalfSize.x <= 0f || arenaHalfSize.y <= 0f)
+        if (aircraft == null || match == null || match.Map == null)
         {
             Debug.LogError("战斗飞机缺少机型配置或有效边界。", this);
             return;
         }
 
-        Bounds2D bounds = Bounds2D.Centered(
-            new Vec2(arenaHalfSize.x, arenaHalfSize.y));
+        Bounds2D bounds = match.Map.Arena;
 
         Vector3 position = transform.position;
         Vec2 spawn = new Vec2(position.x, position.y);
@@ -157,9 +177,9 @@ public sealed class BattleNetworkPlayer : NetworkBehaviour
         model = FlightModel.From(
             AircraftSpecAdapter.ToSpec(aircraft), bounds);
 
-        float heading =
-            (transform.eulerAngles.z + aircraft.VisualForwardOffsetDeg)
-            * Mathf.Deg2Rad;
+        float heading = transform.SpawnHeadingRad();
+        // 首次网络快照也要按精灵朝向显示，避免等待阶段与首个模拟步之间发生跳转。
+        transform.rotation = Quaternion.Euler(0f, 0f, heading * Mathf.Rad2Deg - aircraft.VisualForwardOffsetDeg);
 
         state = FlightState.At(spawn, heading);
         previousState = state;
@@ -193,6 +213,16 @@ public sealed class BattleNetworkPlayer : NetworkBehaviour
         follow.SetTarget(visual);
     }
 
+    private void OnApplicationFocus(bool focused)
+    {
+        if (!focused && isLocalPlayer && weaponInput != null && NetworkClient.ready)
+        {
+            localDashPending = localHoldPending = false;
+            weaponInput.Blocked = true;
+            CmdSetInput(-1f, 0f, false, false, false, false);
+        }
+    }
+
     private void Update()
     {
         if (!isLocalPlayer || weaponInput == null)
@@ -200,14 +230,19 @@ public sealed class BattleNetworkPlayer : NetworkBehaviour
             return;
         }
 
+        if (health <= 0)
+        {
+            weaponInput.Blocked = true;
+            localDashPending = localHoldPending = false;
+            return;
+        }
         if (match == null)
         {
             match = FindObjectOfType<NetworkBattleMatch>();
         }
-        bool controlsActive = health > 0 && match != null && !match.BlocksLocalInput &&
+        bool controlsActive = match != null && !match.BlocksLocalInput &&
             match.Phase == NetworkRoundPhase.Fighting && Application.isFocused;
-        weaponInput.Blocked = !controlsActive ||
-            (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject());
+        weaponInput.Blocked = !controlsActive;
         bool braking = Input.GetKey(KeyCode.S);
         bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
         if (!controlsActive || braking)
@@ -292,8 +327,7 @@ public sealed class BattleNetworkPlayer : NetworkBehaviour
 
         if (Time.unscaledTime - lastInputTime > 0.5f)
         {
-            serverInput = new FlightInput(-1f, 0f);
-            firePending = dashPending = holdPending = holdServer = false;
+            StopServerInput();
         }
 
         bool braking = serverInput.Throttle < 0f;
@@ -302,7 +336,8 @@ public sealed class BattleNetworkPlayer : NetworkBehaviour
         dashPending = holdPending = false;
         var flightInput = boost.RequestsForwardThrust && !braking
             ? new FlightInput(1f, serverInput.Steer) : serverInput;
-        model.Step(ref state, flightInput, Time.fixedDeltaTime, boost.MotionCommand);
+        var motion = braking ? FlightMotionCommand.Ordinary(deceleration: 72f) : boost.MotionCommand;
+        model.Step(ref state, flightInput, Time.fixedDeltaTime, motion);
         propulsionCue = boost.IsOverheated ? VisiblePropulsionCue.Overheat : boost.IsDashing ? VisiblePropulsionCue.Dash :
             boost.IsSustaining ? VisiblePropulsionCue.Hold : VisiblePropulsionCue.None;
         speedTenths = (byte)Mathf.Clamp(Mathf.RoundToInt(state.Speed * 10f), 0, 255);
@@ -357,9 +392,7 @@ public sealed class BattleNetworkPlayer : NetworkBehaviour
         }
 
         // Host 不经过远端快照插值，需要在两个服务器固定步之间平滑显示。
-        float alpha = Time.fixedDeltaTime > 0f
-            ? Mathf.Clamp01((Time.time - Time.fixedTime) / Time.fixedDeltaTime)
-            : 1f;
+        float alpha = SimulationTime.Interpolation();
         Vec2 position = previousState.Position +
             (state.Position - previousState.Position) * alpha;
         float heading = Mathf.Lerp(previousState.Heading, state.Heading, alpha);
@@ -379,6 +412,14 @@ public sealed class BattleNetworkPlayer : NetworkBehaviour
         var color = isLocalPlayer || (match != null && match.IsCoop)
             ? aircraftColor : new Color(1f, .55f, .46f, aircraftColor.a);
         visualRenderer.color = PatrolMissionEffects.CollisionTint(color, collisionUntil - Time.unscaledTime);
+        if (allyMarker != null)
+        {
+            allyMarker.enabled = health > 0 && !isLocalPlayer && match != null && match.IsCoop;
+            if (allyMarker.enabled)
+            {
+                allyMarker.transform.SetPositionAndRotation(visual.position + allyMarkerOffset, Quaternion.identity);
+            }
+        }
         Vector3 forward = visual.rotation * (Quaternion.Euler(0f, 0f, aircraft.VisualForwardOffsetDeg) * Vector3.right);
         propulsion.Present(health > 0, propulsionCue, speedTenths * .1f, visual.position, forward);
     }

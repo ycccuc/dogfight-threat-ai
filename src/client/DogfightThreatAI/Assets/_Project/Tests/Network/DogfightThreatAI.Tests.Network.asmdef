@@ -7,7 +7,8 @@
         "Mirror",
         "Mirror.Transports",
         "kcp2k",
-        "UnityEngine.TestRunner"
+        "UnityEngine.TestRunner",
+        "UnityEngine.UI"
     ],
     "overrideReferences": true,
     "precompiledReferences": ["nunit.framework.dll"],

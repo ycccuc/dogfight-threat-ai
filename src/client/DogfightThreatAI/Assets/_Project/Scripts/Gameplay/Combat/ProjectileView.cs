@@ -9,10 +9,12 @@ namespace DogfightThreatAI.Gameplay.Combat
     {
         readonly List<LineRenderer> _pool = new List<LineRenderer>();
         Material _material;
+        float _trailLength;
 
         // 预先创建弹丸显示对象，供战斗期间复用。
-        public void Build(int capacity)
+        public void Build(int capacity, float width = .095f, float trailLength = .55f)
         {
+            _trailLength = trailLength;
             _material = new Material(Shader.Find("Sprites/Default"));
             for (int i = 0; i < capacity; i++)
             {
@@ -21,7 +23,7 @@ namespace DogfightThreatAI.Gameplay.Combat
                 line.sharedMaterial = _material;
                 line.useWorldSpace = true;
                 line.positionCount = 2;
-                line.widthMultiplier = .095f;
+                line.widthMultiplier = width;
                 line.sortingOrder = 100;
                 line.numCapVertices = 2;
                 line.enabled = false;
@@ -46,7 +48,7 @@ namespace DogfightThreatAI.Gameplay.Combat
                 var p = Vector2.Lerp(new Vector2(a.X, a.Y), new Vector2(b.X, b.Y), alpha);
                 var dir = shot.Velocity.Normalized;
                 line.SetPosition(0, new Vector3(p.x, p.y, -.1f));
-                line.SetPosition(1, new Vector3(p.x - dir.X * .55f, p.y - dir.Y * .55f, -.1f));
+                line.SetPosition(1, new Vector3(p.x - dir.X * _trailLength, p.y - dir.Y * _trailLength, -.1f));
                 var color = shot.OwnerId == 1 ? new Color(1, .92f, .69f) : new Color(1, .48f, .30f);
                 line.startColor = color;
                 color.a = .18f;

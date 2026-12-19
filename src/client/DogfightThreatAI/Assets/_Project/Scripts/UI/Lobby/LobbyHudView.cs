@@ -12,6 +12,7 @@ namespace DogfightThreatAI.UI.Lobby
         [SerializeField] RectTransform safeArea;
         [SerializeField] RectTransform localMarker;
         [SerializeField] Text playerCount;
+        [SerializeField] Text connectionStatus;
         int _count = -1;
         int _capacity = -1;
         public event Action ExitRequested;
@@ -55,7 +56,7 @@ namespace DogfightThreatAI.UI.Lobby
             var title = MenuUi.Image("Title surface", safeArea, surface, 40, 38, 330, 138);
             ui.Text("Title", title.transform, "机 库 大 厅", 40, 26, 12, 280, 64);
             MenuUi.Image("Divider", title.transform, new Color(1, 1, 1, .35f), 28, 83, 266, 1);
-            ui.Text("Connection status", title.transform, "本地预览", 20, 28, 94, 260, 30, MenuUi.Muted);
+            connectionStatus = ui.Text("Connection status", title.transform, "选择房间", 20, 28, 94, 260, 30, MenuUi.Muted);
 
             var members = MenuUi.Image("Members surface", safeArea, surface, 0, 38, 265, 105);
             members.rectTransform.anchorMin = members.rectTransform.anchorMax = new Vector2(1, 1);
@@ -69,8 +70,8 @@ namespace DogfightThreatAI.UI.Lobby
             controls.rectTransform.pivot = Vector2.zero;
             controls.rectTransform.anchoredPosition = new Vector2(40, 38);
             MenuUi.Image("Control rule", controls.transform, MenuUi.Muted, 12, 18, 1, 65);
-            ui.Text("Move hint", controls.transform, "W 推进 · S 刹车 · A/D 转向", 20, 32, 12, 400, 38);
-            ui.Text("Exit hint", controls.transform, "[ ESC ]  返回主菜单", 20, 32, 51, 390, 36);
+            ui.Text("Move hint", controls.transform, "W 推进 · S 刹停 · 空格短冲 · J/左键试射", 18, 32, 12, 400, 38);
+            ui.Text("Exit hint", controls.transform, "A/D 转向 · Shift 加速 · Esc 返回", 18, 32, 51, 390, 36);
             var footer = ui.Text("Footer", safeArea, "LOBBY  /  PROTOTYPE 01", 18, 0, 0, 340, 36, MenuUi.Muted);
             footer.rectTransform.anchorMin = footer.rectTransform.anchorMax = new Vector2(1, 0);
             footer.rectTransform.pivot = new Vector2(1, 0);
@@ -94,6 +95,14 @@ namespace DogfightThreatAI.UI.Lobby
             _count = count;
             _capacity = capacity;
             playerCount.text = $"{count} / {capacity}";
+        }
+
+        public void PresentConnection(string message)
+        {
+            if (connectionStatus != null && connectionStatus.text != message)
+            {
+                connectionStatus.text = message;
+            }
         }
 
         // 把本机飞机的视口位置转换为 HUD 标记位置。

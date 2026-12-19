@@ -16,7 +16,6 @@ namespace DogfightThreatAI.UI.Battle
         CanvasGroup _group;
         string[] _names = Array.Empty<string>(), _descriptions = Array.Empty<string>();
         Action _return;
-        float _previousScale = 1;
         string _screen;
         bool _ended, _victory, _reduceMotion;
 
@@ -27,6 +26,7 @@ namespace DogfightThreatAI.UI.Battle
         }
         public event Action<int> DifficultySelected;
         public event Action RestartRequested;
+        public event Action<bool> PauseChanged;
 
         // 建立战斗菜单，并接入返回主菜单的外层操作。
         public void Build(Action returnToMenu)
@@ -118,8 +118,7 @@ namespace DogfightThreatAI.UI.Battle
         {
             if (!IsOpen)
             {
-                _previousScale = Time.timeScale;
-                Time.timeScale = 0;
+                PauseChanged?.Invoke(true);
                 _overlay.SetActive(true);
                 _group.alpha = 0;
             }
@@ -271,7 +270,7 @@ namespace DogfightThreatAI.UI.Battle
                 return;
             }
             _overlay.SetActive(false);
-            Time.timeScale = _previousScale;
+            PauseChanged?.Invoke(false);
             if (EventSystem.current != null)
             {
                 EventSystem.current.SetSelectedGameObject(null);
@@ -283,7 +282,7 @@ namespace DogfightThreatAI.UI.Battle
         {
             if (IsOpen)
             {
-                Time.timeScale = 1;
+                PauseChanged?.Invoke(false);
             }
         }
     }

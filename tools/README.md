@@ -4,6 +4,7 @@
 
 ```powershell
 dotnet test tools/DogfightThreatAI.Core.Tests/DogfightThreatAI.Core.Tests.csproj
+dotnet test tools/RoomDirectory.Tests/RoomDirectory.Tests.csproj
 ```
 
 首次运行需要恢复固定版本的 NUnit、NUnit3TestAdapter 和 Microsoft.NET.Test.Sdk。本机验证可沿用已恢复依赖，并明确关闭 NuGet 审计与工作负载解析：
@@ -14,6 +15,7 @@ $env:ALLUSERSPROFILE = 'C:\ProgramData'
 dotnet test tools/DogfightThreatAI.Core.Tests/DogfightThreatAI.Core.Tests.csproj --no-restore -p:NuGetAudit=false
 ```
 
+- `RoomDirectory.Tests` 引用真实目录项目，用可控时钟验证空房、轮询中断和实例重启，并检查默认路由与 NGINX、Compose 的配置。测试无需启动 Docker。
 - `DogfightThreatAI.Core` 直接编译 Unity 工程中的 `Scripts/Core/**/*.cs`，不复制生产逻辑，不引用 Unity。
 - `DogfightThreatAI.Core.Tests` 验证飞行、AI、玩家/敌机推进资源和接触战斗；历史算法及其测试仍保留。
 - 相机可见性、键盘、HUD 与渲染需另在 Unity 验证，见 [Battle 手册](../docs/04-manuals/Battle追击演示.md)。场景改名后的本轮结果见 [集成验证](../docs/03-test/场景改名与上游集成验证.md)；[全级强化验证](../docs/03-test/AI全级强化验证.md)、[锁轨与四级压迫验证](../docs/03-test/AI敌机锁轨与四级压迫验证.md)、[追赶推进与资源惩罚验证](../docs/03-test/AI追赶推进与资源惩罚验证.md) 保留各阶段的参数与结果。

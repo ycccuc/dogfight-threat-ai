@@ -32,6 +32,26 @@ namespace DogfightThreatAI.Tests.EditMode
         }
 
         [Test]
+        public void UnifiedPilotCommandMatchesOriginalDecisionsIncludingLostTarget()
+        {
+            IPilot unified = Pilot();
+            var original = Pilot();
+            var self = FlightState.At(Vec2.Zero);
+            var target = FlightState.At(new Vec2(6, 0));
+            var slots = new FlightState?[1];
+            for (int i = 0; i < 40; i++)
+            {
+                bool visible = i < 20 || i > 30;
+                slots[0] = visible ? target : (FlightState?)null;
+                var command = unified.Decide(self, slots, 1, false, .02f);
+                var expected = original.Tick(self, visible ? target : default, visible, .02f);
+                Assert.That(command.Input, Is.EqualTo(expected));
+                Assert.That(command.Motion, Is.EqualTo(original.MotionCommand));
+                Assert.That(command.WantsFire, Is.EqualTo(original.WantsFire));
+            }
+        }
+
+        [Test]
         public void ReactiveSelectorLetsEmergencyPreemptRunningAction()
         {
             int normalCalls = 0, emergencyCalls = 0;

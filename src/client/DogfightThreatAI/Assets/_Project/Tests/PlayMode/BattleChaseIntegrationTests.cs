@@ -488,11 +488,18 @@ namespace DogfightThreatAI.Tests.PlayMode
                             2,
                             "First establish an old attack sequence before verifying restart resets it.");
             Assert.Less(_combat.Status.PlayerHealth, 5);
+            var oldBattle = _combat;
             _combat.RestartBattle();
             yield return null;
             FindSceneAircraft();
+            Assert.AreNotSame(oldBattle, _combat);
             Assert.AreEqual(5, _combat.Status.PlayerHealth);
             Assert.AreEqual(0, _combat.Status.HitSequence);
+            // 场景重载默认使用菜单保存的机炮难度。先检查真实重开结果，再恢复旧模式测试环境。
+            Assert.IsTrue(_combat.UsesProjectileCombat);
+            Assert.Less(_combat.Status.ElapsedTime, 0.5f);
+            LegacyRamFixture.Activate();
+            yield return new WaitForFixedUpdate();
             Assert.AreEqual(1, _ai.Level);
             Assert.Less(_combat.Status.ElapsedTime, 0.5f);
             Assert.IsTrue(_player.enabled);

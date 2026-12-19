@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using DogfightThreatAI.Gameplay.Config;
+using DogfightThreatAI.Gameplay.View;
 using UnityEngine;
 using UnityEngine.Tilemaps;
 
@@ -14,6 +15,7 @@ namespace DogfightThreatAI.Gameplay.World
         const int VisualPaddingTiles = 4;
         [SerializeField] BattleMapData map;
         [SerializeField] Camera targetCamera;
+        [SerializeField, Min(0)] float cameraMargin = 1.2f;
         [SerializeField] int sortingOrder = -50;
 
         readonly Dictionary<Vector2Int, Tilemap> _visible = new Dictionary<Vector2Int, Tilemap>();
@@ -21,6 +23,7 @@ namespace DogfightThreatAI.Gameplay.World
         readonly List<Vector2Int> _expired = new List<Vector2Int>();
         readonly TileBase[] _block = new TileBase[ChunkSize * ChunkSize];
         Tile[] _palette;
+        readonly List<Sprite> _samplingSprites = new List<Sprite>();
         byte[] _layout;
         GameObject _root;
         RectInt _loadedRegion;
@@ -55,13 +58,20 @@ namespace DogfightThreatAI.Gameplay.World
             {
                 return;
             }
+            // 镜头余量属于表现，不能扩大实际飞行范围或越过补绘的地块。
+            var camera = targetCamera != null ? targetCamera : Camera.main;
+            if (Application.isPlaying && camera != null && camera.TryGetComponent(out CameraFollow follow))
+            {
+                float margin = Mathf.Clamp(cameraMargin, 0f, VisualPaddingTiles * map.TileWorldSize);
+                follow.SetWorldHalfSize(map.WorldSize * .5f + Vector2.one * margin);
+            }
             _layout = map.Layout.bytes;
             _palette = new Tile[map.Palette.Length];
             for (int i = 0; i < _palette.Length; i++)
             {
                 var tile = ScriptableObject.CreateInstance<Tile>();
                 tile.hideFlags = HideFlags.HideAndDontSave;
-                tile.sprite = map.Palette[i];
+                tile.sprite = CreateTileSprite(map.Palette[i]);
                 tile.colliderType = Tile.ColliderType.None;
                 _palette[i] = tile;
             }
@@ -71,6 +81,31 @@ namespace DogfightThreatAI.Gameplay.World
             _root.transform.localPosition = -(Vector3)(map.WorldSize * .5f);
             _root.GetComponent<Grid>().cellSize = new Vector3(map.TileWorldSize, map.TileWorldSize, 1f);
             RefreshVisibleTiles();
+        }
+
+        // 紧排图集没有隔离像素。将采样范围收至边缘像素中心，同时等比调整 PPU，
+        // 保持瓦片的世界尺寸和锚点不变，避免亚像素移动和 MSAA 采到相邻地形。
+        Sprite CreateTileSprite(Sprite source)
+        {
+            if (source == null || source.packed || source.texture == null)
+            {
+                return source;
+            }
+            var rect = source.rect;
+            if (rect.width <= 1f || rect.width != rect.height ||
+                (rect.width == source.texture.width && rect.height == source.texture.height))
+            {
+                return source;
+            }
+            Vector2 pivot = source.pivot / rect.size;
+            float scale = (rect.width - 1f) / rect.width;
+            rect.min += Vector2.one * .5f;
+            rect.max -= Vector2.one * .5f;
+            var sprite = Sprite.Create(source.texture, rect, pivot, source.pixelsPerUnit * scale,
+                0, SpriteMeshType.FullRect);
+            sprite.hideFlags = HideFlags.HideAndDontSave;
+            _samplingSprites.Add(sprite);
+            return sprite;
         }
 
         // 计算镜头覆盖的分块范围，回收旧块并补充新块。
@@ -199,6 +234,11 @@ namespace DogfightThreatAI.Gameplay.World
                 }
             }
             _palette = null;
+            foreach (var sprite in _samplingSprites)
+            {
+                Release(sprite);
+            }
+            _samplingSprites.Clear();
             _layout = null;
             _visible.Clear();
             _pool.Clear();

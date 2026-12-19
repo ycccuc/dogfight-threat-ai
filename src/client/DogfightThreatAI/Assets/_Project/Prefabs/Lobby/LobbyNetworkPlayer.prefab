@@ -32,7 +32,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: -8, y: -5.5, z: 0}
-  m_LocalScale: {x: 2.6562502, y: 2.6562502, z: 2.6562502}
+  m_LocalScale: {x: 0.85, y: 0.85, z: 0.85}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 0}
@@ -149,6 +149,7 @@ MonoBehaviour:
   syncMode: 0
   syncInterval: 0
   data: {fileID: 11400000, guid: fd6fa3ca4882dc748bf6b71546cd8372, type: 2}
+  practiceCannon: {fileID: 11400000, guid: 922e8baf79d02744ead7921550abd390, type: 2}
 --- !u!114 &-5986176517064567114
 MonoBehaviour:
   m_ObjectHideFlags: 0

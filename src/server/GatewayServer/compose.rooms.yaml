@@ -1,0 +1,17 @@
+services:
+  gateway:
+    depends_on:
+      - room-directory
+    ports:
+      - "${GATEWAY_BIND_ADDRESS:-127.0.0.1}:7801:7801/udp"
+      - "${GATEWAY_BIND_ADDRESS:-127.0.0.1}:7802:7802/udp"
+      - "${GATEWAY_BIND_ADDRESS:-127.0.0.1}:7803:7803/udp"
+    volumes:
+      - ./nginx.rooms.conf:/etc/nginx/nginx.conf:ro
+  room-directory:
+    image: dogfight-room-directory:local
+    environment:
+      DOGFIGHT_ROOM_KEY: ${DOGFIGHT_ROOM_KEY:-}
+      DOGFIGHT_BATTLE_HOST: host.docker.internal
+    ports:
+      - "127.0.0.1:7780:7780/tcp"
