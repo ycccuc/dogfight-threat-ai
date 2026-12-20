@@ -1,5 +1,7 @@
 # AI 原型验证记录
 
+> **历史验证**　首次追击原型的交接基线。参数和玩法只对应当时的原型。[当前验证范围](验证索引.md)
+
 此文件保留初始追击版本和首轮 Battle 接线证据；当前提前减速与保持距离版本见 [AI 间距验证](AI间距验证.md)。
 
 日期：2026-10-24（Asia/Shanghai）。基于远程 `main` 提交 `7e29a12`，本地分支 `feat/chase-ai-prototype`。
@@ -56,7 +58,7 @@ New-Item -ItemType Directory -Path $results -Force | Out-Null
 
 ## 本机原始证据
 
-输出位于 `E:\codex-temp\dogfight-ai-validation\`：
+输出位于 `旧机归档/dogfight-ai-validation/`：
 
 - `chase-ai-red.trx`：最小骨架时的 34 项失败。
 - `chase-ai-green.trx`：.NET 58 项通过。

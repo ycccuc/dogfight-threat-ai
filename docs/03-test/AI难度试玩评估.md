@@ -1,5 +1,7 @@
 # AI 难度试玩评估
 
+> **历史验证**　早期难度试玩方法。参数和玩法只对应当时的原型。[当前验证范围](验证索引.md)
+
 日期：2026-10-24。本文记录实际运行中的难度表现。评估期间未修改生产 AI、机型、场景或正式测试。
 
 **判断：当前可反制，但难度曲线不合理。高级 AI 对持续移动的玩家经常组织不出攻击，固定绕圈可以长期存活。功能测试通过不能代表平衡已经合适。**
@@ -18,7 +20,7 @@
 | 70.5 秒 | 4 | 2/5 | 固定两键操作继续存活 |
 | 90.6 秒 | 4 | 2/5 | 后约 50 秒没有新增伤害 |
 
-画面证据位于 `E:\codex-temp\dogfight-ai-validation\`：
+画面证据位于 `旧机归档/dogfight-ai-validation/`：
 
 - `difficulty-live-circle.-10000.png`：11.0 秒。
 - `difficulty-live-circle.-40000.png`：40.6 秒。
@@ -47,7 +49,7 @@
 
 程序反应策略仅读公开预警、锁向与玩家自身状态，不读未来输入；它仍是程序策略，不能当成不同真人水平的胜率。Core 对照没有模拟相机可见性门，不等于 Unity 精确起手次数。
 
-完整报告和原始 JSON：`E:\codex-temp\difficulty-eval\REPORT.md`、`results.json`、`multisample-results.json`、`circle-criteria.json`。
+完整报告和原始 JSON：`旧机归档/difficulty-eval/REPORT.md`、`results.json`、`multisample-results.json`、`circle-criteria.json`。
 
 ## 主要原因
 

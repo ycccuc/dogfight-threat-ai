@@ -1,4 +1,4 @@
-# Player 移动：架构与落地说明
+# 飞行控制与移动模型
 
 2026-12-13 更新。出生点的局部 +Y 决定初始飞行方向，旋转出生点可改变航向。机型的 VisualForwardOffsetDeg 只用于校正贴图。已绑定地图的关卡从 BattleMapData.Arena 取得飞行边界，手动半尺寸仅用于无地图场景。
 
@@ -60,11 +60,11 @@ Player 移动涉及的文件如下。
 | Drift Scrub | 0.35 |
 | Visual Forward Offset Deg | 90 |
 
-以上是资产字段值。`FlightModel`在`Awake`读取并保存基础配置，修改资产后需要停止Play再运行。但当前键盘输入始终发布`PlayerBoostModel.MotionCommand`，普通阶段也使用无参`Ordinary()`的9/18/240默认值，因此只改资产中的MaxSpeed、Acceleration、TurnRate不会改变当前键盘玩家的这三项运动限制。MinSpeed、Drag、LateralGrip、DriftScrub等仍由模型的基础配置提供。
+以上为基础资产字段值。控制器初始化时读取配置，修改后需重新进入 Play。普通键盘飞行使用 `FlightMotionCommand.Ordinary()` 的默认速度、加速度和转向限制。因此只修改资产的 `MaxSpeed`、`Acceleration`、`TurnRate` 不一定改变实际操控。最低速度、阻力、侧向抓地力与漂移损耗仍来自基础配置。
 
-Shift/Space和敌机各阶段也使用各自的动作命令。要让不同键盘机型继承这三项资产参数，后续需调整命令构造或输入源接线；当前原型未自动完成该映射，需架构岗位评审。实际推进参数见[Battle手册](../04-manuals/Battle追击演示.md)。
+持续加速、短冲和过热由 [PlayerBoostModel](../../src/client/DogfightThreatAI/Assets/_Project/Scripts/Core/Flight/PlayerBoostModel.cs) 输出不同的动作命令。调参时同时核对命令值、运行中的速度与[推进测试](../../src/client/DogfightThreatAI/Assets/_Project/Tests/EditMode/PlayerBoostTests.cs)。
 
-新增一架飞机时，复制现有 asset，修改数值与贴图，然后在 `PlayerController` 的 Ship 字段中引用。后续引入 `AircraftCatalog` 后，改为在 catalog 中登记。
+仅替换飞机图片时，按[素材台账](素材台账.md#替换流程)修改外观表。新增操控参数时再检查 `PlayerController` 引用的机体配置和动作命令。
 
 ### 2.2 Prefab 结构
 
@@ -93,46 +93,18 @@ Rigidbody2D 的主要设置：
 
 ### 2.3 场景配置
 
-`Assets/_Project/Scenes/GameScene/GameScene.unity` 当前承载 Battle 追击玩法，并接入河谷农田地图与返回菜单入口：
-
-| 物体 | 配置 |
-|---|---|
-| Main Camera | Orthographic Size 5，挂 CameraFollow |
-| CameraFollow | Target为玩家Art子物体，读取未受击抖动的RenderPosition；Smooth Time 0.03，Look Ahead 0，World Half Size (201.2, 151.2) |
-| Player_Ship01 | 场景实例的 Arena Half Size 为 (200, 150) |
-| RiverValley Map | `BattleMapView` 显示河谷农田背景，物理地图 400×300，另绘制2单位外沿，地形无碰撞体 |
-| Grid Debug View | World Size (400, 300)，Cell Size 4，`drawInPlayMode = false` |
-| Enemy_Chaser01 | 敌机输入桥接、真实体积、移动预警与推进表现 |
-| BattleCombat | 两机固定步之后统一结算接触、5HP与0.7秒保护，提供HUD和重开 |
-| 返回主菜单 | 右上角按钮调用 `SceneNavigation.ReturnToMainMenu()`，卸载 GameScene 并回到 StartMenu |
-
-Build Settings 当前顺序为：StartMenu（0）、GameScene（1），路径分别为 `Assets/_Project/Scenes/StartMenu/StartMenu.unity` 和 `Assets/_Project/Scenes/GameScene/GameScene.unity`。旧 Menu / Battle 场景的 `.meta` GUID 保留，加载名称和硬编码路径使用新名称；导航实现见[场景切换接入](../04-manuals/场景切换接入.md)。
+| 入口 | 运动与表现 |
+| --- | --- |
+| 单人清剿 | `PlayerController` 推进玩家，任务控制器读取本步状态并推进巡逻与战斗 |
+| 合作清剿和自由对战 | 客户端提交操作，服务器按席位推进，客户端根据快照显示 |
+| GameScene | 双机机炮演示，适合单独观察推进与弹道。早期冲撞参数见[原型交接](../04-manuals/AI原型交接.md) |
 
 ## 三、运行与验证
 
-1. 打开 `Assets/_Project/Scenes/StartMenu/StartMenu.unity`，或选择 `Tools → Dogfight Threat AI → 打开完整游戏入口`。
-2. 点击 Play，按任意键显示菜单，再点“开始游戏”进入 GameScene。常规 Play 由 `GameEntrySetup` 从 StartMenu 启动；单独复验 AI 使用 `Tools → Dogfight Threat AI → Open Battle and Play` 临时直入 GameScene，退出 Play 后恢复 StartMenu 入口。
-3. 使用W/S控制油门、A/D转向，Shift长推、Space短冲、R重开；F1～F4固定敌机难度，F5自动。
-4. 点击右上角“返回主菜单”，再次开始时应得到出生点处的新对局。
-5. 进入`Window → General → Test Runner`，分别运行EditMode与PlayMode。执行结果和证据见[场景改名与上游集成验证](../03-test/场景改名与上游集成验证.md)；[可携带验证摘要](../03-test/evidence/chase-ai-prototype/handoff-validation.md)保留为集成前基线，不沿用其数量作为结果。
-
-预期行为：
-
-- 不按键时飞机保持静止。
-- 按 W 加速，松开后保持惯性滑行。
-- 按 S 减速至停止。
-- 按 A / D 转向，转向后存在横向甩尾并逐渐收敛。
-- 相机跟随飞机，飞至 ±200 / ±150 时被边界挡住。
-- Shift长推与Space短冲消耗同一个60能量槽，刹车/松手后有限退出；耗尽触发0.9秒过热，推进不提供无敌。
-- 两机实际启用体积接触时每次扣1HP，受击保护0.7秒；Art受击抖动不改变模拟位置和碰撞体积。
-
-批量运行测试时，可使用：
-
-    Unity.exe -batchmode -nographics -projectPath <工程路径> ^
-      -runTests -testPlatform EditMode ^
-      -testResults <结果文件> -logFile <日志文件>
-
-该命令不要加 `-quit`。当前工程在带 `-quit` 时会在测试执行前提前退出。
+1. 从 [StartMenu](../04-manuals/场景切换接入.md) 选择「开始游戏」，检查出生点局部 +Y 与初始航向一致。更换贴图后重复验证。
+2. 依次测试直飞、转向、刹车、长推、短冲和耗尽。观察能量条、冷却和过热恢复。失焦后确认旧按键不会重复触发。
+3. 飞到地图四角并转向，确认机体受边界约束，背景分块正常加载。分别检查屏幕中的机头、实际航向和射击方向。
+4. 联机时用两个客户端交叉检查本机和远端显示，记录模拟结果和画面差异。测试范围见[验证索引](../03-test/验证索引.md)。
 
 ## 四、飞行模型
 
@@ -219,8 +191,7 @@ Drag 的半衰期可由 `ln(2) / drag` 估算。当前值 0.1 对应约 6.9 秒�
 1. Legacy Input 可能被禁用。工程安装了 Input System 包。若 `Project Settings → Player → Active Input Handling` 只勾选 `Input System Package (New)`，`KeyboardInputSource` 中的 `Input.GetKey` 会运行时报错。应改为 `Both`，修改后需要重启编辑器。
 2. 边界约束仍由 `FlightModel` 执行。已接线场景统一从 `BattleMapData` 提供范围。
 3. `PlayerView` 必须位于 `Art` 子物体。若出现画面抖动，应先检查这一点。
-4. 当前为单机结构。后续引入 `BattleSimulation` 与 `Bootstrap` 后，`PlayerController` 会拆分为负责接线的 `AircraftAgent` 和负责推进模拟的 `BattleSimulation`。`FlightModel` 本身不需要修改。
-5. 联机阶段计划将 `FlightModel` 原样用于逻辑服务器。任何对 Unity 的依赖都会破坏这一计划，因此 Core 程序集保持 `noEngineReferences: true`。
+4. 单机和独立战斗服复用飞行模型，Core 保持 `noEngineReferences: true`。延迟条件下观察到抖动时，区分服务端状态、客户端插值和镜头跟随。
 
 ## 八、相关文档
 

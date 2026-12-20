@@ -1,5 +1,7 @@
 # AI 提前减速与间距验证
 
+> **历史验证**　追击中的间距控制。参数和玩法只对应当时的原型。[当前验证范围](验证索引.md)
+
 本文是“靠近后停车、保持间距”版本的历史记录。Battle 当前默认已改为碰撞攻击、无敌帧与飞离再攻，见 [AI 接触攻击验证](AI接触攻击验证.md)。纯 C# `ChaseInputSource` 仍保留为可复用间距控制工具，下面的通过结果只说明该历史版本。
 
 日期：2026-10-24。默认目标中心间距 2 单位，距离容差参数 0.15。敌机与玩家继续使用真实 FlightModel，不修改位置或速度来强制拉开。
@@ -46,7 +48,7 @@ EditMode 组成：输入/选择/边界 58 项，间距轨迹 13 项，原飞行�
 
 通过 Unity SerializedObject/PrefabUtility 显式将已有 `Enemy_Chaser01.prefab` 的 `arrivalRadius` 从 0.5 更新为 2，并保存 `distanceTolerance=0.15`；Unity 适配器传入实际完整 AircraftSpec。包清单未变，新增脚本 meta 齐全，测试临时修改的 runInBackground 恢复为项目原值。
 
-证据位于 `E:\codex-temp\dogfight-ai-validation\`：
+证据位于 `旧机归档/dogfight-ai-validation/`：
 
 - `spacing-red.trx`、`spacing-moving-close-red.trx`：修复前失败。
 - `spacing-full-final.trx`：最终 .NET 87/87。

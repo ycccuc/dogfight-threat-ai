@@ -1,6 +1,8 @@
 # 追赶推进、资源惩罚与四级难度验证
 
-2026-10-24。该版本对应[实施计划](../superpowers/plans/2026-10-24-pursuit-boost-resource-difficulty-plan.md)实现；最终自动化回归与原生键盘试玩分别记录，以下中间调参结果与最终验证结果分开记录。
+> **历史验证**　追赶能量与耗尽惩罚。参数和玩法只对应当时的原型。[当前验证范围](验证索引.md)
+
+2026-10-24。该版本对应实施计划 `2026-10-24-pursuit-boost-resource-difficulty-plan.md`（未随仓库收录）实现；最终自动化回归与原生键盘试玩分别记录，以下中间调参结果与最终验证结果分开记录。
 
 ## 已实现的规则
 
@@ -40,7 +42,7 @@ dotnet run --project tools/DogfightThreatAI.BalanceProbe/DogfightThreatAI.Balanc
 
 ## 最终结果
 
-本机证据目录为 `E:/codex-temp/dogfight-ai-validation/propulsion-v3`。以下结果使用同一最终生产脚本；原生试跑前后哈希一致，临时观察器已删除。中间调参文件不作为本表依据。
+本机证据目录为 `旧机归档/dogfight-ai-validation/propulsion-v3`。以下结果使用同一最终生产脚本；原生试跑前后哈希一致，临时观察器已删除。中间调参文件不作为本表依据。
 
 ### 自动化回归
 

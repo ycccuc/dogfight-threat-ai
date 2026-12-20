@@ -1,5 +1,7 @@
 # AI 接触攻击验证
 
+> **历史验证**　接触攻击与伤害判定。参数和玩法只对应当时的原型。[当前验证范围](验证索引.md)
+
 > 本文为旧版连续追踪与平滑增强的历史记录。当前四级成长、锁向预警与公平反制已替换该行为，见 [AI成长与反制验证](AI成长与反制验证.md)。
 
 日期：2026-10-24。当前 Battle 默认玩法为接触攻击循环；[AI 间距验证](AI间距验证.md) 保留为旧版本记录。
@@ -11,12 +13,12 @@
 | .NET / NUnit 全套 | 126 / 126 通过，0 失败、0 跳过 | `contact-core-full.trx` |
 | Unity EditMode | 126 / 126 通过，0 失败、0 跳过 | `contact-editmode-final.xml` |
 | Unity Battle PlayMode | 8 / 8 通过，0 失败、0 跳过 | `contact-playmode-final.xml` |
-| 独立随机闭环 | 5056 场完成五次实际接触至 HP0 | `E:\codex-temp\chase-stall-debug\FINAL-ATTACK-REPORT.md` |
+| 独立随机闭环 | 5056 场完成五次实际接触至 HP0 | `旧机归档/chase-stall-debug/FINAL-ATTACK-REPORT.md` |
 | 真实编辑器画面 | 已进入 Play，确认血量 HUD、攻击结果和死亡/重开界面可见 | `contact-live-final.png` |
 
 独立 .NET 工程直接链接同一份 Core 与 EditMode 测试源；126 项包括原有 87 项、攻击循环 21 项与接触战斗 18 项。实际 Battle 的反复命中、飞离、无敌与重开由 PlayMode 测试验证，编辑器画面检查单独记录。
 
-本机证据目录：`E:\codex-temp\dogfight-ai-validation\`。`contact-core-full.trx` 的计数为 total=126、executed=126、passed=126、failed=0、notExecuted=0。
+本机证据目录：`旧机归档/dogfight-ai-validation/`。`contact-core-full.trx` 的计数为 total=126、executed=126、passed=126、failed=0、notExecuted=0。
 
 ## 问题复现与目标
 

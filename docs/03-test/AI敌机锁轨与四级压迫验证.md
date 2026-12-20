@@ -1,6 +1,8 @@
 # 敌机锁轨、四级压迫与近距反制验证
 
-2026-10-24。该版本修复上一版四级固定绕圈未达25秒、近距窗口不稳定、冲撞不沿预警和表现不清晰的问题。实施记录见[修复计划](../superpowers/plans/2026-10-24-enemy-commitment-and-pressure.md)。本机证据目录为`E:/codex-temp/dogfight-ai-validation/enemy-v4`。
+> **历史验证**　锁轨、预警和高难度参数。参数和玩法只对应当时的原型。[当前验证范围](验证索引.md)
+
+2026-10-24。该版本修复上一版四级固定绕圈未达25秒、近距窗口不稳定、冲撞不沿预警和表现不清晰的问题。实施记录见修复计划 `2026-10-24-enemy-commitment-and-pressure.md`（未随仓库收录）。本机证据目录为`旧机归档/dogfight-ai-validation/enemy-v4`。
 
 ## 规则与根因修复
 

@@ -1,5 +1,7 @@
 # Battle 四级 AI 与推进资源试玩
 
+> **历史资料**　旧版冲撞演示操作。下文的入口、参数与结论限于当时版本。[当前清剿规则](../02-design/敌机决策与对照实验.md) · [验证索引](../03-test/验证索引.md)
+
 Battle 是本文沿用的四级 AI 追击玩法名称，实际场景为 `Assets/_Project/Scenes/GameScene/GameScene.unity`。完整游戏从 `Assets/_Project/Scenes/StartMenu/StartMenu.unity` 开始：点击 Play，按任意键显示菜单，再点“开始游戏”进入 GameScene；右上角“返回主菜单”可返回 StartMenu。常规 Play 由 `GameEntrySetup` 统一从 StartMenu 启动，导航与地图说明见[场景切换接入](场景切换接入.md)和[河谷农田地图](河谷农田地图.md)。
 
 单独复验 AI 时，使用菜单 `Tools → Dogfight Threat AI → Open Battle and Play` 临时直入 GameScene，退出 Play 后恢复 StartMenu 入口；仅打开 GameScene 后点击普通 Play 仍会先进入菜单。

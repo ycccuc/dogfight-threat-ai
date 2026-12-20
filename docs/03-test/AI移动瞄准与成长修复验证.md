@@ -1,5 +1,7 @@
 # 移动瞄准与高级成长修复验证
 
+> **历史验证**　成长切换与瞄准修复。参数和玩法只对应当时的原型。[当前验证范围](验证索引.md)
+
 日期：2026-10-24。该版本修复三级、四级反复占位不起手的问题，增加移动瞄准和细长突进提示，保留 0.8 秒预警与反制窗口。本轮接续 [难度试玩评估](AI难度试玩评估.md)。
 
 ## 改动
@@ -16,13 +18,13 @@
 
 | 验证 | 结果 | 本机证据 |
 |---|---|---|
-| .NET 全部纯Core回归 | 217通过，0失败 | `E:\codex-temp\dogfight-ai-validation\growth-v2-final-core.trx` |
+| .NET 全部纯Core回归 | 217通过，0失败 | `旧机归档/dogfight-ai-validation/growth-v2-final-core.trx` |
 | Unity EditMode | 217通过，0失败 | 同目录 `growth-v2-final-unity-edit.xml` |
 | Unity Battle PlayMode | 16通过，0失败，包含新增3项实际提示表现与2项上沿返场测试 | 同目录 `growth-v2-final-unity-play.xml` |
-| 独立新增成长回归 | 旧版5失败/5通过 → 新版10通过 | `E:\codex-temp\growth-v2-eval\TestResults\moving-growth-candidate3-green.trx` |
-| 独立边界闭环 | 160/160完成五击，合计800次命中 | `E:\codex-temp\growth-v2-boundary\REPORT.md` |
+| 独立新增成长回归 | 旧版5失败/5通过 → 新版10通过 | `旧机归档/growth-v2-eval/TestResults/moving-growth-candidate3-green.trx` |
+| 独立边界闭环 | 160/160完成五击，合计800次命中 | `旧机归档/growth-v2-boundary/REPORT.md` |
 | 同帧重复读取 | 156589次输入、窗口、预览一致 | 同上 |
-| 九种输入延续安全复核 | 4053个随机放行态、1774次真实起手均找到保留0.3秒反应的逃生方案 | `E:\codex-temp\moving-gate-review\REPORT.md`，该独立复核针对候选2主运动/安全门；候选3仅追加安全等待期提前转向与角落替代到点修复，最终仍以场景验证为准 |
+| 九种输入延续安全复核 | 4053个随机放行态、1774次真实起手均找到保留0.3秒反应的逃生方案 | `旧机归档/moving-gate-review/REPORT.md`，该独立复核针对候选2主运动/安全门；候选3仅追加安全等待期提前转向与角落替代到点修复，最终仍以场景验证为准 |
 
 全部边界测试未发现提前开放伤害、同编号重复扣血、无敌或实际分离违规。极端有限数值、目标切换、时钟回退的Forecast检查16项通过。没有把所有可能输入的有限搜索结果称为数学保证。
 
@@ -56,7 +58,7 @@
 
 公开预警后0.30秒反应：96例全部存活，其中94例满血；另两例的单一玩家控制策略在墙边选边失误，共受3点伤害，不能写作96例全无伤。0.90/1.10秒才反应的策略均最终五击死亡。随机变向和主动追压仍可有效反制，不要求所有移动玩家必死。
 
-完整数据和冻结版本：`E:\codex-temp\growth-v2-eval\REPORT.md`、`matrix\candidate3-full-results.json`、`frozen\candidate3\Growth.Matrix.dll`。编译前后有哈希校验，避免将迭代中不同源码混成同一结论。
+完整数据和冻结版本：`旧机归档/growth-v2-eval/REPORT.md`、`matrix\candidate3-full-results.json`、`frozen\candidate3\Growth.Matrix.dll`。编译前后有哈希校验，避免将迭代中不同源码混成同一结论。
 
 最终候选4补入可见性否决后的90°换侧，再冻结重编并完整复跑1056组；`candidate4-full-results.json` 与候选3逐字节一致，数据SHA256均为 `FB4CB212124D7EA7F2DD61F6599562440E336362D6E09F94172E481DD0295FA3`。矩阵默认可见，因此证明普通分支没有回归；画面外分支由新增真实PlayMode与图形回放单独检验。最终程序集及22个Core源哈希见 `candidate4-verification.json`，未将不同源码版本的统计混用。
 
@@ -70,7 +72,7 @@
 - 四级恢复等待未准备下一轮：`growth-v2-anticipation-red.trx` → 保留等待和预警长度的提前转向回归通过。
 - 三级、四级上沿裁切处等待8秒仍未起手：真实场景 `visible-return-red.xml` 2失败 → `visible-return-green.xml` 2通过；验证8秒内机身完整入屏后开始预警，并保持完整0.8秒、锁向与无伤。
 
-上述临时日志分布在 `E:\codex-temp\dogfight-ai-validation`、`stable-approach-tdd\TestResults`、`moving-safety-tdd`；独立报告包含具体命令和初态。
+上述临时日志分布在 `旧机归档/dogfight-ai-validation`、`stable-approach-tdd\TestResults`、`moving-safety-tdd`；独立报告包含具体命令和初态。
 
 ## 实际图形场景复玩
 

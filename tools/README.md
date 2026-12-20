@@ -1,30 +1,55 @@
-# 不依赖 Unity 的 Core 测试与历史 AI 演示
+# 开发工具与独立测试
 
-需要 .NET 8 SDK。在仓库根目录执行：
+[文档索引](../docs/INDEX.md) · [验证记录](../docs/03-test/验证索引.md) · [决策实验](../docs/02-design/敌机决策与对照实验.md)
 
-```powershell
-dotnet test tools/DogfightThreatAI.Core.Tests/DogfightThreatAI.Core.Tests.csproj
-dotnet test tools/RoomDirectory.Tests/RoomDirectory.Tests.csproj
-```
+## 从仓库根目录运行
 
-首次运行需要恢复固定版本的 NUnit、NUnit3TestAdapter 和 Microsoft.NET.Test.Sdk。本机验证可沿用已恢复依赖，并明确关闭 NuGet 审计与工作负载解析：
+安装 .NET 8 SDK。首次运行需要还原依赖。两组测试均可单独执行，无需运行 Unity、Docker 或网关。
 
 ```powershell
-$env:MSBuildEnableWorkloadResolver = 'false'
-$env:ALLUSERSPROFILE = 'C:\ProgramData'
-dotnet test tools/DogfightThreatAI.Core.Tests/DogfightThreatAI.Core.Tests.csproj --no-restore -p:NuGetAudit=false
+dotnet test tools/DogfightThreatAI.Core.Tests --logger "trx;LogFileName=core-tests.trx" --results-directory TestResults
+dotnet test tools/RoomDirectory.Tests --logger "trx;LogFileName=directory-tests.trx" --results-directory TestResults
 ```
 
-- `RoomDirectory.Tests` 引用真实目录项目，用可控时钟验证空房、轮询中断和实例重启，并检查默认路由与 NGINX、Compose 的配置。测试无需启动 Docker。
-- `DogfightThreatAI.Core` 直接编译 Unity 工程中的 `Scripts/Core/**/*.cs`，不复制生产逻辑，不引用 Unity。
-- `DogfightThreatAI.Core.Tests` 验证飞行、AI、玩家/敌机推进资源和接触战斗；历史算法及其测试仍保留。
-- 相机可见性、键盘、HUD 与渲染需另在 Unity 验证，见 [Battle 手册](../docs/04-manuals/Battle追击演示.md)。场景改名后的本轮结果见 [集成验证](../docs/03-test/场景改名与上游集成验证.md)；[全级强化验证](../docs/03-test/AI全级强化验证.md)、[锁轨与四级压迫验证](../docs/03-test/AI敌机锁轨与四级压迫验证.md)、[追赶推进与资源惩罚验证](../docs/03-test/AI追赶推进与资源惩罚验证.md) 保留各阶段的参数与结果。
+| 项目 | 验证内容 | 还需要检查 |
+| --- | --- | --- |
+| [Core.Tests](DogfightThreatAI.Core.Tests) | 引用 [Core](DogfightThreatAI.Core) 编译的游戏逻辑，检查飞行、感知、任务、交战与房间规则 | Unity 资源、场景生命周期、输入和画面 |
+| [RoomDirectory.Tests](RoomDirectory.Tests) | [房间目录](../src/server/GatewayServer/RoomDirectory)的会话、分配和入场规则 | 真实 KCP 连接、跨机转发及重连 |
 
-## 当前 Battle：四级策略与有限追赶
+只看巡逻决策时，可在第一条命令后加 `--filter FullyQualifiedName~PatrolPilotTests`。若显示没有匹配测试，检查筛选条件。提交结果时注明筛选范围、版本和失败项。
 
-Battle 是本文沿用的玩法名称，实际 Unity 场景已更名为 `GameScene`，路径为 `Assets/_Project/Scenes/GameScene/GameScene.unity`。常规 Play 先进入 `StartMenu`；单场景 AI 复验使用 `Tools → Dogfight Threat AI → Open Battle and Play` 临时直入 GameScene，退出 Play 后恢复 StartMenu 入口。完整导航与地图入口见 [获取与运行](../docs/04-manuals/获取与运行.md)。
+## 历史实验工具
 
-默认输入源是 `PursuitChargeInputSource`，难度参数为 `PursuitDifficultyProfile`，观察历史为 `PursuitObservationMemory`。追赶资源由 `PursuitBoostModel` 管理，追赶路线选择在 `PursuitSteeringPlanner` 中完成；`MovingAttackPlanner` 规划移动预警及固定发射轴，`PursuitReentryPath` 负责全级对已观察稳定转弯目标的恢复切入。
+以下工具复现早期冲撞设计。正式清剿使用巡逻与机炮规则。脚本化对手的数据不能直接用作当前关卡的胜率。
+
+### 四级压力与反制对照
+
+```powershell
+dotnet run --project tools/DogfightThreatAI.BalanceProbe/DogfightThreatAI.BalanceProbe.csproj -- TestResults/balance-matrix.json
+```
+
+该入口使用旧追击策略，执行四级×12初态×8策略，共384局，正常5HP并使用冻结动作的碰撞伤害，每局最长60游戏秒。策略包括静止、直飞、左右固定绕圈、冷却好就短冲、持续长推至耗尽、读预警换向加短冲、保留能量管理推进。输出为逐局JSON与终端分组统计。未出现预警的局在`firstWarning`记-1，终端以60代入表示观察期结束仍未发生，不能解释为恰好60秒发生。
+
+这是无遮挡、无边界的确定性仿真。可见性用跟随玩家的矩形近似，不能代替Unity的真实相机、输入、渲染与原生键盘试玩。输出目录会自动创建。旧版复跑状态见[集成验证](../docs/03-test/场景改名与上游集成验证.md)，集成前生产参数实测及限制见[全级强化验证](../docs/03-test/AI全级强化验证.md)，更早版本数据见[锁轨与四级压迫验证](../docs/03-test/AI敌机锁轨与四级压迫验证.md)。
+
+### 历史控制台演示
+
+```powershell
+dotnet run --project tools/DogfightThreatAI.AiDemo/DogfightThreatAI.AiDemo.csproj
+```
+
+该工具运行早期 `AttackRunInputSource`。其锁向、预警和安全距离规则与 `PursuitChargeInputSource` 不同。复现实验时请注明所用输入源。
+
+此前结果见 [四级成长与双模式推进](../docs/03-test/AI四级成长与双模式推进验证.md)、[绕后与玩家冲刺](../docs/03-test/AI绕后瞄准与玩家冲刺验证.md)、[移动瞄准与成长修复](../docs/03-test/AI移动瞄准与成长修复验证.md)、[成长与反制](../docs/03-test/AI成长与反制验证.md)。
+
+<details>
+<summary>早期追击参数和碰撞公式</summary>
+
+## 冲撞原型：四级策略与有限追赶
+
+本节描述早期 Battle 的冲撞规则。现在的 GameScene 使用机炮。现行场景与操作见[获取与运行](../docs/04-manuals/获取与运行.md)。
+
+原型默认输入源是 `PursuitChargeInputSource`，难度参数为 `PursuitDifficultyProfile`，观察历史为 `PursuitObservationMemory`。追赶资源由 `PursuitBoostModel` 管理，追赶路线选择在 `PursuitSteeringPlanner` 中完成；`MovingAttackPlanner` 规划移动预警及固定发射轴，`PursuitReentryPath` 负责全级对已观察稳定转弯目标的恢复切入。
 
 | 级别 | 自动进入 | 常速 / 普通转向 | 追赶极速 / 最长时间 / 起手 CD | 策略 | 观察延迟/取样间隔 | 恢复 |
 |---|---|---|---|---|---|---|
@@ -68,7 +93,7 @@ boost.Step(dashPressed, holdHeld, fixedDt, currentForwardSpeed, canBoost, brakin
 
 `IFlightMotionSource.MotionCommand` 把普通惯性、有限加速与定速覆盖交给唯一运动写入者 `FlightModel.Step(ref state, input, fixedDt, command)`。命令中的速度统一为阻尼后的前向目标/上限，普通惯性路径仍保留自然阻尼；有限加速补偿前向阻尼而保留侧滑。可支付时间小于一个固定步时，`WithActiveSeconds` 只授权相应部分，剩余时间走有限退出，不能白送半步推力。历史速度倍率和巡航请求重载保留给旧算法与回归。
 
-## 当前碰撞结算
+## 原型碰撞结算
 
 玩家5HP；两机根物体各有半径0.5的`CircleCollider2D`。当前四级配置的`CollisionDamage`均为1，任意阶段的有效真实接触扣1HP，五次有效真实命中将5→4→3→2→1→0。受击无敌0.7秒、Art抖动0.18秒；持续接触不会每帧扣，但保护结束仍接触可以再次扣血。
 
@@ -78,28 +103,4 @@ combat.StepContact(previousPlayer, player, previousEnemy, enemy, fixedDt, combin
 
 `combinedRadius`取两机实际启用体积的世界半径之和。连续相对扫掠与无敌到期时段求交，处理高速穿越；每步读取当前冻结动作的伤害，不重建血量或保护时钟，伤害不受攻击编号限制。旧六参`StepContact`仍使用构造伤害；旧五参`Step`只推进时钟，六参`Step`供历史攻击窗口算法使用。当前Battle用七参`StepContact`结算。
 
-## 四级压力与反制对照
-
-```powershell
-dotnet run --project tools/DogfightThreatAI.BalanceProbe/DogfightThreatAI.BalanceProbe.csproj -- TestResults/balance-matrix.json
-```
-
-该入口直接使用当前Core，执行四级×12初态×8策略，共384局，正常5HP并使用当前冻结动作的碰撞伤害，每局最长60游戏秒。策略包括静止、直飞、左右固定绕圈、冷却好就短冲、持续长推至耗尽、读预警换向加短冲、保留能量管理推进。输出为逐局JSON与终端分组统计；未出现预警的局在`firstWarning`记-1，终端以60代入表示观察期结束仍未发生，不能解释为恰好60秒发生。
-
-这是无遮挡、无边界的确定性仿真；可见性用跟随玩家的矩形近似，不能代替Unity的真实相机、输入、渲染与原生键盘试玩。输出目录会自动创建。本轮复跑状态见[集成验证](../docs/03-test/场景改名与上游集成验证.md)，集成前生产参数实测及限制见[全级强化验证](../docs/03-test/AI全级强化验证.md)，更早版本数据见[锁轨与四级压迫验证](../docs/03-test/AI敌机锁轨与四级压迫验证.md)。
-
-## 历史控制台演示
-
-```powershell
-dotnet run --project tools/DogfightThreatAI.AiDemo/DogfightThreatAI.AiDemo.csproj
-```
-
-**此入口仍是旧 `AttackRunInputSource`，不是当前 `PursuitChargeInputSource` 的等价演示。** 旧四级规则包含起手锁向、旧预警/准备点、安全准入和分离约束，不能套用当前 Battle。
-
-此前结果见 [四级成长与双模式推进](../docs/03-test/AI四级成长与双模式推进验证.md)、[绕后与玩家冲刺](../docs/03-test/AI绕后瞄准与玩家冲刺验证.md)、[移动瞄准与成长修复](../docs/03-test/AI移动瞄准与成长修复验证.md)、[成长与反制](../docs/03-test/AI成长与反制验证.md)。
-
-保存当前纯 Core 报告：
-
-```powershell
-dotnet test tools/DogfightThreatAI.Core.Tests/DogfightThreatAI.Core.Tests.csproj --logger "trx;LogFileName=core-tests.trx" --results-directory TestResults
-```
+</details>

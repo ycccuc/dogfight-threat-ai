@@ -1,23 +1,25 @@
 # 单敌机四级成长与反制验证
 
+> **历史验证**　反制时机与成长阶段。参数和玩法只对应当时的原型。[当前验证范围](验证索引.md)
+
 日期：2026-10-24。对应 [AI成长与反制方案](../02-design/AI成长与反制方案.md)。试玩操作见 [Battle追击演示](../04-manuals/Battle追击演示.md)。
 
 ## 本次实际验证
 
 | 验证 | 结果 | 本机证据 |
 |---|---|---|
-| .NET 链接真实 Core 与全部 EditMode 测试 | 182 通过，0 失败 | `E:\codex-temp\dogfight-ai-validation\growth-core-final.trx` |
+| .NET 链接真实 Core 与全部 EditMode 测试 | 182 通过，0 失败 | `旧机归档/dogfight-ai-validation/growth-core-final.trx` |
 | Unity 2022.3.62f3c1 EditMode | 182 通过，0 失败 | 同目录 `growth-unity-edit.xml` |
 | Unity Battle PlayMode | 11 通过，0 失败 | 同目录 `growth-unity-play.xml` |
 | 独立静止初态闭环 | 120/120 完成五次攻击，合计 600 次；最慢死亡 22.34 秒 | 同目录 `growth-independent-120.txt` |
 | 历史卡死 seed 658872 | 原始 10 秒移动及压缩 5 秒移动两版，分别以时钟 0/30/60/120 起步，8/8 均完成五击且没有永久恢复 | 同目录 `growth-historical-seed.txt` |
-| 独立安全准入采样 | Battle 尺寸下 3000 个准备态、漂移和边角样本放行；独立动作搜索均找到反应后逃生，无观察到的错误放行 | `E:\codex-temp\attack-gate-stress\REPORT.md`，有限采样结果不代表所有可能输入的数学证明 |
+| 独立安全准入采样 | Battle 尺寸下 3000 个准备态、漂移和边角样本放行；独立动作搜索均找到反应后逃生，无观察到的错误放行 | `旧机归档/attack-gate-stress/REPORT.md`，有限采样结果不代表所有可能输入的数学证明 |
 
 11 项 PlayMode 直接加载保存后的 Battle，覆盖机型和唯一伤害入口、预警渲染、0.8 秒锁向、冲撞时限、非攻击重叠无伤、五次攻击至死亡、四级各两轮公开预警反制、成长阈值、飞行后停车重新受击、角落两轮攻击、目标失效、重开和首步插值。
 
 独立静止测试包括 60 个墙边/角落样本及随机机头、近距出生。逐轮检查预警先于伤害、每编号最多一击、至少 2 秒伤害间隔、真实分离至少 3.5；不是只统计最终 HP。
 
-可见 Unity 编辑器也已实际启动 Battle 的 Game/Play 画面，核对飞机、分格血条、等级、意图与阶段 HUD。画面证据：`E:\codex-temp\dogfight-ai-validation\growth-live.png`。测试完成后恢复项目原有 `runInBackground: 0`，最后重新打开新回合供试玩。
+可见 Unity 编辑器也已实际启动 Battle 的 Game/Play 画面，核对飞机、分格血条、等级、意图与阶段 HUD。画面证据：`旧机归档/dogfight-ai-validation/growth-live.png`。测试完成后恢复项目原有 `runInBackground: 0`，最后重新打开新回合供试玩。
 
 ## 可重放战斗对照
 

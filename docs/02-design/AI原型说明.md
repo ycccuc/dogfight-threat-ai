@@ -1,5 +1,7 @@
 # Battle 四级敌机 AI 与加速惩罚说明
 
+> **历史资料**　早期冲撞与推进规则。下文的入口、参数与结论限于当时版本。[当前清剿规则](敌机决策与对照实验.md) · [验证索引](../03-test/验证索引.md)
+
 更新日期：2026-10-25。适用范围： GameScene 中的单敌机、一伤版本；Battle 沿用为玩法名称，实际场景路径为 `Assets/_Project/Scenes/GameScene/GameScene.unity`。速度单位为场景单位/秒，时间均为战斗模拟时间。
 
 提交时的跨岗位评审范围见[AI原型交接](../04-manuals/AI原型交接.md)，场景改名与上游集成的复跑状态见[集成验证](../03-test/场景改名与上游集成验证.md)。[原交接版本验证摘要](../03-test/evidence/chase-ai-prototype/handoff-validation.md)保留为集成前基线。

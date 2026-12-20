@@ -1,8 +1,10 @@
 # AI原型交接
 
-更新日期：2026-10-25。分支来源为`Chaos1207/dogfight-threat-ai:feat/chase-ai-prototype`，评审目标为`ycccuc/dogfight-threat-ai:main`。该版本为 Unity GameScene 中的单敌机空战原型；Battle 沿用为玩法名称，实际场景路径为 `Assets/_Project/Scenes/GameScene/GameScene.unity`。完整玩法见[Battle手册](Battle追击演示.md)，算法与资源规则见[AI原型说明](../02-design/AI原型说明.md)。
+> **历史资料**　冲撞原型交接清单。下文的入口、参数与结论限于当时版本。[当前清剿规则](../02-design/敌机决策与对照实验.md) · [验证索引](../03-test/验证索引.md)
 
-集成记录：[上游 PR #1](https://github.com/ycccuc/dogfight-threat-ai/pull/1)。该版本合并了上游 `main` 的开始界面、河谷农田地图和场景改名。
+更新日期：2026-10-25。从 `feat/chase-ai-prototype` 集成至 `main`。该版本为 Unity GameScene 中的单敌机空战原型；Battle 沿用为玩法名称，实际场景路径为 `Assets/_Project/Scenes/GameScene/GameScene.unity`。完整玩法见[Battle手册](Battle追击演示.md)，算法与资源规则见[AI原型说明](../02-design/AI原型说明.md)。
+
+集成记录：PR #1。该版本合并了上游 `main` 的开始界面、河谷农田地图和场景改名。
 
 ## 当前实现
 

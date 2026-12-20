@@ -1,5 +1,7 @@
 # 四级成长与双模式推进验证
 
+> **历史验证**　四级成长和两种推进方式。参数和玩法只对应当时的原型。[当前验证范围](验证索引.md)
+
 日期：2026-10-24。当前版本沿用基础接触战斗，重新加入四级成长，并重做玩家推进手感。旧 `AttackRunInputSource` 停车/重占位方案仍保留作历史，不是 Battle 默认输入源。
 
 ## 点按与长按
@@ -36,7 +38,7 @@
 
 ## 自动与独立验证
 
-证据根目录：`E:\codex-temp\dogfight-ai-validation`。
+证据根目录：`旧机归档/dogfight-ai-validation`。
 
 - 推进新契约：真实 RED 后 GREEN，最终 21 项通过，包含实际尾速积分、刹车回能、点按预算、耗尽松键以及冷却内重新长按。`boost-v2-green-final.trx`、`boost-v2-deferred-{red,green}.trx`。
 - 四级新行为：首批 14 项得到 10 失败/4 通过，再全部通过；补充观察时间、曲率和冻结切级后，相关 35 项通过。`four-tier-ai-red.trx`、`four-tier-ai-regressions.trx`。
