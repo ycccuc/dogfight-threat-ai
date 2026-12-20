@@ -2,8 +2,10 @@ using DogfightThreatAI.Core.Combat;
 using DogfightThreatAI.Core.Config;
 using DogfightThreatAI.Gameplay.Config;
 using DogfightThreatAI.Gameplay.InputSource;
+using DogfightThreatAI.Gameplay.Adapters;
+using DogfightThreatAI.UI.Battle;
+using DogfightThreatAI.UI.Navigation;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 
 namespace DogfightThreatAI.Gameplay.Combat
 {
@@ -23,6 +25,8 @@ namespace DogfightThreatAI.Gameplay.Combat
         [SerializeField] GunnerProfileData[] difficulties;
         [SerializeField, Min(.5f)] float navigationCellSize = 4f;
 
+        readonly LocalPause _pause = new LocalPause();
+        BattleMenuView _menu;
         ContactCombatModel _model;
         ProjectileCombatSimulation _simulation;
         ChaseAiInputSource _ai;
@@ -81,12 +85,17 @@ namespace DogfightThreatAI.Gameplay.Combat
             _propulsion = new BattlePropulsionView(player, enemy);
         }
 
-        // 在机炮模拟就绪后接入战斗 HUD 与菜单。
+        // 暂停跟随本地对局生命周期，旧演示模式没有机炮 HUD 也能暂停。
         void Start()
         {
+            _menu = FindObjectOfType<BattleMenuView>();
+            if (_menu != null)
+            {
+                _menu.PauseChanged += _pause.SetPaused;
+            }
             if (useProjectileCombat && _simulation != null)
             {
-                gameObject.AddComponent<BattleUiPresenter>().Connect(this);
+                gameObject.AddComponent<BattleUiPresenter>().Connect(this, _menu);
             }
         }
 
@@ -101,9 +110,12 @@ namespace DogfightThreatAI.Gameplay.Combat
             }
             if (_simulation != null)
             {
-                _simulation.Tick(Time.fixedDeltaTime, player.PreviousState, player.State, enemy.PreviousState, enemy.State,
-                    _playerHitbox != null ? _playerHitbox.WorldRadius : .5f, _enemyHitbox != null ? _enemyHitbox.WorldRadius : .5f,
-                    _weaponInput.Consume(), _ai != null && _ai.isActiveAndEnabled && _ai.WantsFire);
+                var playerFrame = new AircraftCombatFrame(player.PreviousState, player.State,
+                    _playerHitbox != null ? _playerHitbox.WorldRadius : .5f, _weaponInput.Consume());
+                var enemyFrame = new AircraftCombatFrame(enemy.PreviousState, enemy.State,
+                    _enemyHitbox != null ? _enemyHitbox.WorldRadius : .5f,
+                    _ai != null && _ai.isActiveAndEnabled && _ai.WantsFire);
+                _simulation.Tick(Time.fixedDeltaTime, playerFrame, enemyFrame);
                 for (int i = 0; i < _simulation.Events.Count; i++)
                 {
                     var message = _simulation.Events[i];
@@ -164,10 +176,7 @@ namespace DogfightThreatAI.Gameplay.Combat
         // 恢复时间推进，重新加载当前场景以重建对局。
         public void RestartBattle()
         {
-            Time.timeScale = 1;
-            SceneManager.LoadScene(
-                    gameObject.scene.name,
-                    LoadSceneMode.Single);
+            SceneNavigation.Restart(gameObject.scene);
         }
 
         // 根据本步战斗和 AI 状态更新推进表现。
@@ -179,6 +188,11 @@ namespace DogfightThreatAI.Gameplay.Combat
         // 释放本控制器创建的推进表现资源。
         void OnDestroy()
         {
+            if (_menu != null)
+            {
+                _menu.PauseChanged -= _pause.SetPaused;
+            }
+            _pause.SetPaused(false);
             _propulsion?.Dispose();
         }
     }

@@ -4,6 +4,7 @@
     "references": [
         "DogfightThreatAI.Core",
         "DogfightThreatAI.Gameplay",
+        "DogfightThreatAI.Network",
         "DogfightThreatAI.UI",
         "UnityEngine.UI",
         "UnityEngine.TestRunner"

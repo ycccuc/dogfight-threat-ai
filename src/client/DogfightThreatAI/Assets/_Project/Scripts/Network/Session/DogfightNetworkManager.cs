@@ -1,5 +1,9 @@
+using System;
+using System.Collections;
 using System.Collections.Generic;
 using DogfightThreatAI.Core.Session;
+using DogfightThreatAI.Gameplay.Config;
+using DogfightThreatAI.UI.Menu;
 using DogfightThreatAI.UI.Navigation;
 using Mirror;
 using UnityEngine;
@@ -7,26 +11,56 @@ using UnityEngine.SceneManagement;
 
 public sealed class DogfightNetworkManager : NetworkManager
 {
+#if UNITY_EDITOR
+    public const string EditorLobbyPreviewKey = "DogfightThreatAI.PreviewLobbyAircraft";
+#endif
     [Header("对局配置")]
     [SerializeField] private GameObject battlePlayerPrefab;
     [SerializeField] private string battleSceneName = "NetworkBattle";
     [SerializeField] private string coopSceneName = "NetworkPatrol";
     [SerializeField, Min(2)] private int minimumPlayers = 2;
-    [Header("独立服务器调试")]
+    [SerializeField] private AircraftAppearanceCatalog aircraftAppearances;
+    [Header("独立服务器")]
+    [SerializeField] private string standaloneRoomId = "100001";
+    [SerializeField] private string standaloneRoomName = "河谷机库";
     [SerializeField] private bool serverOnlyInEditor;
 
     private bool matchStarting;
-    // 连接只在入场时映射到席位。对局规则不保存 Mirror 连接。
-    private readonly List<int> battleConnections = new List<int>();
     private NetworkBattleMatch activeBattle;
     private readonly RoomSession room = new RoomSession();
     private readonly Dictionary<int, double> nextRequestTimes = new Dictionary<int, double>();
+    private readonly RoomChatChannel chat = new RoomChatChannel();
+    private RoomChatServer chatServer;
+    private readonly Dictionary<Guid, int> activeGuests = new Dictionary<Guid, int>();
+    private readonly HashSet<int> spectators = new HashSet<int>();
+    private int managedPlayerCapacity;
+    private readonly Dictionary<Guid, ReservedSeat> reservedSeats = new Dictionary<Guid, ReservedSeat>();
+    private readonly List<Guid> expiredSeats = new List<Guid>();
     private bool serverStopping;
+    private bool joinedManagedRoom;
+    private bool leavingSession;
+    private bool admissionScenePending;
+    private Uri clientDirectory;
+    private string clientGuest;
+    private RoomStatusPublisher roomStatus;
     public SessionStateMessage ClientSession { get; private set; }
+    public string CurrentRoomId { get; private set; }
     public bool IsLocalRoomOwner => NetworkClient.isConnected && ClientSession.IsRoomOwner;
-    public int BattleSeatCount => battleConnections.Count;
+    public int BattleSeatCount => room.BattleSeatCount;
+    private int PlayerCapacity => authenticator is RoomAdmissionAuthenticator && managedPlayerCapacity > 0
+        ? managedPlayerCapacity : maxConnections;
+    internal bool IsSpectating { get; private set; }
+    internal bool ChatBlocksInput => chat.BlocksInput;
+    public AircraftAppearanceCatalog AircraftAppearances => aircraftAppearances;
     private bool InBattle => SceneManager.GetActiveScene().name == battleSceneName ||
         SceneManager.GetActiveScene().name == coopSceneName;
+
+    private sealed class ReservedSeat
+    {
+        public int PreviousConnection;
+        public double ExpiresAt;
+        public NetworkIdentity Player;
+    }
 
     public override void Awake()
     {
@@ -44,18 +78,70 @@ public sealed class DogfightNetworkManager : NetworkManager
         base.OnStartServer();
         matchStarting = false;
         activeBattle = null;
-        battleConnections.Clear();
         room.Clear();
         nextRequestTimes.Clear();
+        activeGuests.Clear();
+        spectators.Clear();
+        reservedSeats.Clear();
         serverStopping = false;
         NetworkServer.RegisterHandler<SessionRequestMessage>(OnSessionRequest, true);
+        chatServer = new RoomChatServer(room, spectators.Contains, IsAttachedMember, () => serverStopping);
+        if (mode == NetworkManagerMode.ServerOnly && transport is PortTransport port)
+        {
+            roomStatus = new RoomStatusPublisher(standaloneRoomId, standaloneRoomName);
+            if (authenticator is RoomAdmissionAuthenticator admission)
+            {
+                admission.SetServerInstance(roomStatus.InstanceId);
+            }
+            UpdateRoomStatus();
+            roomStatus.Start(port.Port);
+        }
+    }
+
+    public override void LateUpdate()
+    {
+        base.LateUpdate();
+        if (NetworkServer.active && !serverStopping)
+        {
+            ExpireReservedSeats();
+        }
+        UpdateRoomStatus();
+    }
+
+    private void UpdateRoomStatus()
+    {
+        if (roomStatus == null)
+        {
+            return;
+        }
+        string stage = InBattle ? "battle" :
+            matchStarting || NetworkServer.isLoadingScene ||
+            SceneManager.GetActiveScene().name != SceneNavigation.LobbyScene ? "loading" : "lobby";
+        roomStatus.Update(room.Count, PlayerCapacity, spectators.Count, stage);
     }
 
     public override void Start()
     {
+#if UNITY_EDITOR
+        if (UnityEditor.SessionState.GetBool(EditorLobbyPreviewKey, false))
+        {
+            UnityEditor.SessionState.EraseBool(EditorLobbyPreviewKey);
+            if (transport is PortTransport testTransport)
+            {
+                // 端口 0 由操作系统分配空闲端口，本机 Host 客户端使用本地连接。
+                testTransport.Port = 0;
+                StartHost();
+            }
+            else
+            {
+                Debug.LogError("联机选机测试需要支持端口配置的传输组件。", this);
+            }
+            return;
+        }
+#endif
         if (DedicatedServerBootstrap.Requested || (Application.isEditor && serverOnlyInEditor))
         {
-            if (!NetworkServer.active && !NetworkClient.active)
+            if (!NetworkServer.active && !NetworkClient.active && ConfigureManagedRoom())
             {
                 StartServer();
             }
@@ -64,27 +150,148 @@ public sealed class DogfightNetworkManager : NetworkManager
         base.Start();
     }
 
+    private bool ConfigureManagedRoom()
+    {
+        string setting = System.Environment.GetEnvironmentVariable("DOGFIGHT_ROOM_PORT");
+        if (string.IsNullOrEmpty(setting))
+        {
+            return true;
+        }
+        string key = System.Environment.GetEnvironmentVariable("DOGFIGHT_ROOM_KEY");
+        if (!(transport is PortTransport port) || !ushort.TryParse(setting, out ushort roomPort) ||
+            roomPort < 1024 || key == null || key.Length < 32)
+        {
+            Debug.LogError("房间战斗服的端口或入场密钥配置无效。", this);
+            return false;
+        }
+
+        port.Port = roomPort;
+        if (managedPlayerCapacity == 0)
+        {
+            managedPlayerCapacity = maxConnections;
+        }
+        maxConnections = managedPlayerCapacity + RoomAdmissionProtocol.SpectatorCapacity;
+        var admission = gameObject.AddComponent<RoomAdmissionAuthenticator>();
+        admission.ConfigureServer(roomPort, key);
+        authenticator = admission;
+        return true;
+    }
+
+    internal void ConnectRoom(Uri address, string roomId, string ticket, string guest,
+        Uri directory = null, bool reconnect = false)
+    {
+        CurrentRoomId = roomId;
+        clientDirectory = directory;
+        clientGuest = guest;
+        if (!string.IsNullOrEmpty(ticket))
+        {
+            var admission = GetComponent<RoomAdmissionAuthenticator>();
+            if (admission == null)
+            {
+                admission = gameObject.AddComponent<RoomAdmissionAuthenticator>();
+            }
+            admission.ConfigureClient(ticket, guest, reconnect);
+            authenticator = admission;
+        }
+        StartClient(address);
+    }
+
     public override void OnStartClient()
     {
         base.OnStartClient();
+        leavingSession = false;
+        joinedManagedRoom = false;
+        admissionScenePending = false;
+        IsSpectating = false;
         ClientSession = default;
         NetworkClient.RegisterHandler<SessionStateMessage>(OnSessionState, true);
+        chat.StartClient(transform, CanSendRoomChat);
+    }
+
+    internal void SetAdmissionRole(bool pending, bool spectator)
+    {
+        admissionScenePending = pending;
+        IsSpectating = spectator;
+    }
+
+    public override void OnClientConnect()
+    {
+        if (!admissionScenePending)
+        {
+            if (IsSpectating)
+            {
+                ReadyToObserve();
+            }
+            else
+            {
+                base.OnClientConnect();
+            }
+        }
+    }
+
+    public override void OnClientSceneChanged()
+    {
+        if (IsSpectating)
+        {
+            ReadyToObserve();
+        }
+        else
+        {
+            base.OnClientSceneChanged();
+        }
+    }
+
+    private static void ReadyToObserve()
+    {
+        if (!NetworkClient.ready && NetworkClient.connection?.isAuthenticated == true)
+        {
+            NetworkClient.Ready();
+        }
+    }
+
+    public override void OnClientDisconnect()
+    {
+        if (joinedManagedRoom)
+        {
+            var directory = clientDirectory;
+            string guest = clientGuest;
+            string roomId = CurrentRoomId;
+            MainMenuController.NotifyRoomDisconnected(directory == null || IsSpectating ? (Action)null :
+                () => LobbyConnectionPanel.QueueReconnect(directory, roomId, guest));
+            joinedManagedRoom = false;
+        }
+        base.OnClientDisconnect();
     }
 
     public override void OnStopClient()
     {
         ClientSession = default;
+        CurrentRoomId = null;
+        clientDirectory = null;
+        clientGuest = null;
+        IsSpectating = false;
+        if (authenticator is RoomAdmissionAuthenticator && !NetworkServer.active)
+        {
+            authenticator = null;
+        }
         NetworkClient.UnregisterHandler<SessionStateMessage>();
+        chat.StopClient();
         base.OnStopClient();
     }
 
     public override void OnStopServer()
     {
         serverStopping = true;
+        roomStatus?.Dispose();
+        roomStatus = null;
         room.Clear();
-        battleConnections.Clear();
         nextRequestTimes.Clear();
+        activeGuests.Clear();
+        spectators.Clear();
+        reservedSeats.Clear();
         NetworkServer.UnregisterHandler<SessionRequestMessage>();
+        chatServer?.Stop();
+        chatServer = null;
         base.OnStopServer();
     }
 
@@ -97,11 +304,19 @@ public sealed class DogfightNetworkManager : NetworkManager
     private void OnSessionState(SessionStateMessage state)
     {
         ClientSession = state;
+        if (!leavingSession && CurrentRoomId != null)
+        {
+            joinedManagedRoom = true;
+        }
     }
+
+    private bool CanSendRoomChat() => !leavingSession && ClientSession.PlayerCount > 0 &&
+        NetworkClient.ready && !NetworkClient.isLoadingScene && (NetworkClient.localPlayer != null || IsSpectating);
 
     public override void OnServerConnect(NetworkConnectionToClient connection)
     {
-        if (matchStarting || InBattle)
+        var admission = connection.authenticationData as RoomAdmissionAuthenticator.Admission;
+        if (admission?.Reconnect != true && admission?.Spectator != true && (matchStarting || InBattle))
         {
             connection.Disconnect();
             return;
@@ -110,8 +325,72 @@ public sealed class DogfightNetworkManager : NetworkManager
         PublishSession();
     }
 
+    internal bool CanAdmit(NetworkConnectionToClient connection, RoomAdmissionAuthenticator.Admission admission)
+    {
+        if (serverStopping || activeGuests.ContainsKey(admission.GuestId))
+        {
+            return false;
+        }
+        int claimedViewers = 0;
+        foreach (var other in NetworkServer.connections.Values)
+        {
+            if (other == connection || !(other.authenticationData is RoomAdmissionAuthenticator.Admission current))
+            {
+                continue;
+            }
+            if (current.GuestId == admission.GuestId)
+            {
+                return false;
+            }
+            if (current.Spectator)
+            {
+                claimedViewers++;
+            }
+        }
+        if (admission.Spectator)
+        {
+            return !reservedSeats.ContainsKey(admission.GuestId) && !room.Contains(connection.connectionId) &&
+                room.Count > 0 &&
+                claimedViewers < RoomAdmissionProtocol.SpectatorCapacity;
+        }
+        if (admission.Reconnect)
+        {
+            return TryGetReservedSeat(admission.GuestId, out var seat) &&
+                (seat.PreviousConnection == connection.connectionId || !room.Contains(connection.connectionId));
+        }
+        return !reservedSeats.ContainsKey(admission.GuestId) && !room.Contains(connection.connectionId) &&
+            room.Count < PlayerCapacity && !matchStarting && !NetworkServer.isLoadingScene && !InBattle;
+    }
+
     public override void OnServerReady(NetworkConnectionToClient connection)
     {
+        if (connection.authenticationData is RoomAdmissionAuthenticator.Admission admission && admission.Spectator)
+        {
+            if (room.Count == 0)
+            {
+                connection.Disconnect();
+                return;
+            }
+            if (connection.isReady)
+            {
+                return;
+            }
+            spectators.Add(connection.connectionId);
+            NetworkServer.SetClientReady(connection);
+            // Mirror's normal snapshot is triggered by adding a player. A spectator has no owned object.
+            connection.Send(new ObjectSpawnStartedMessage());
+            foreach (var identity in NetworkServer.spawned.Values)
+            {
+                if (identity != null && identity.gameObject.activeSelf)
+                {
+                    NetworkServer.RebuildObservers(identity, true);
+                }
+            }
+            connection.Send(new ObjectSpawnFinishedMessage());
+            activeBattle?.SendBattleSnapshot(connection);
+            PublishSession();
+            return;
+        }
         base.OnServerReady(connection);
         PublishSession();
     }
@@ -137,8 +416,11 @@ public sealed class DogfightNetworkManager : NetworkManager
         foreach (NetworkConnectionToClient connection
                  in NetworkServer.connections.Values)
         {
-            if (connection == null ||
-                !connection.isAuthenticated ||
+            if (connection == null || !room.Contains(connection.connectionId))
+            {
+                continue;
+            }
+            if (!connection.isAuthenticated ||
                 !connection.isReady ||
                 connection.identity == null)
             {
@@ -156,7 +438,7 @@ public sealed class DogfightNetworkManager : NetworkManager
             count++;
         }
 
-        return count >= minimumPlayers;
+        return count >= minimumPlayers && count == room.Count;
     }
 
     public void StartMatch()
@@ -180,7 +462,21 @@ public sealed class DogfightNetworkManager : NetworkManager
 
     private void OnSessionRequest(NetworkConnectionToClient sender, SessionRequestMessage message)
     {
-        if (serverStopping || !sender.isAuthenticated || !sender.isReady ||
+        if (serverStopping || !sender.isAuthenticated)
+        {
+            return;
+        }
+        if (message.Action == SessionAction.Leave &&
+            sender.authenticationData is RoomAdmissionAuthenticator.Admission admission)
+        {
+            if (activeGuests.Remove(admission.GuestId))
+            {
+                ReleaseSeat(sender.connectionId, sender.identity);
+            }
+            sender.Disconnect();
+            return;
+        }
+        if (!sender.isReady ||
             sender.identity == null || !room.IsOwner(sender.connectionId))
         {
             return;
@@ -198,13 +494,6 @@ public sealed class DogfightNetworkManager : NetworkManager
                 break;
             case SessionAction.StartCoop:
                 BeginBattle(sender, coopSceneName);
-                break;
-            case SessionAction.ReturnToLobby:
-                if (!NetworkServer.isLoadingScene && activeBattle != null &&
-                    activeBattle.Phase == NetworkRoundPhase.Finished)
-                {
-                    ServerChangeScene(SceneNavigation.LobbyScenePath);
-                }
                 break;
         }
     }
@@ -232,12 +521,7 @@ public sealed class DogfightNetworkManager : NetworkManager
             return;
         }
 
-        battleConnections.Clear();
-        foreach (var connection in NetworkServer.connections.Values)
-        {
-            battleConnections.Add(connection.connectionId);
-        }
-        battleConnections.Sort();
+        room.BeginBattle();
         matchStarting = true;
         PublishSession();
 
@@ -252,24 +536,144 @@ public sealed class DogfightNetworkManager : NetworkManager
 
     public bool IsBattleSeatConnected(int seat)
     {
-        return seat >= 1 && seat <= battleConnections.Count &&
-            room.Contains(battleConnections[seat - 1]) &&
-            NetworkServer.connections.ContainsKey(battleConnections[seat - 1]);
+        return room.TryGetBattleConnection(seat, out int connection) && IsAttachedMember(connection);
+    }
+
+    internal bool IsBattleSeatReserved(int seat)
+    {
+        if (!room.TryGetBattleConnection(seat, out int previous))
+        {
+            return false;
+        }
+        foreach (var reservation in reservedSeats.Values)
+        {
+            if (reservation.PreviousConnection == previous && reservation.ExpiresAt > NetworkTime.time)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     public override void OnServerDisconnect(NetworkConnectionToClient connection)
     {
-        if (activeBattle != null)
+        if (spectators.Remove(connection.connectionId))
         {
-            activeBattle.Forfeit(battleConnections.IndexOf(connection.connectionId) + 1);
+            chatServer?.Forget(connection.connectionId);
         }
-        room.Leave(connection.connectionId);
-        nextRequestTimes.Remove(connection.connectionId);
+        if (connection.authenticationData is RoomAdmissionAuthenticator.Admission admission)
+        {
+            if (activeGuests.Remove(admission.GuestId))
+            {
+                if (serverStopping)
+                {
+                    ReleaseSeat(connection.connectionId, connection.identity);
+                }
+                else
+                {
+                    ReserveSeat(admission.GuestId, connection);
+                }
+            }
+        }
+        else if (!(authenticator is RoomAdmissionAuthenticator))
+        {
+            ReleaseSeat(connection.connectionId, connection.identity);
+        }
         base.OnServerDisconnect(connection);
         PublishSession();
-        // 空房不关闭战斗服，回到大厅等待下一批玩家。
-        if (!serverStopping && NetworkServer.active && room.Count == 0 &&
-            InBattle && !NetworkServer.isLoadingScene)
+        ReturnEmptyBattleToLobby();
+    }
+
+    private void ReserveSeat(Guid guest, NetworkConnectionToClient connection)
+    {
+        NetworkIdentity player = connection.identity;
+        if (player != null)
+        {
+            if (player.TryGetComponent(out BattleNetworkPlayer aircraft))
+            {
+                aircraft.StopServerInput();
+            }
+            NetworkServer.RemovePlayerForConnection(connection, RemovePlayerOptions.KeepActive);
+        }
+        reservedSeats.Add(guest, new ReservedSeat
+        {
+            PreviousConnection = connection.connectionId,
+            ExpiresAt = NetworkTime.time + RoomAdmissionProtocol.ReconnectSeconds,
+            Player = player
+        });
+        nextRequestTimes.Remove(connection.connectionId);
+        room.TransferOwner(IsAttachedMember);
+    }
+
+    private void ReleaseSeat(int connectionId, NetworkIdentity player)
+    {
+        if (activeBattle != null)
+        {
+            activeBattle.Forfeit(room.BattleSeatOf(connectionId));
+        }
+        room.Leave(connectionId);
+        nextRequestTimes.Remove(connectionId);
+        chatServer?.Forget(connectionId);
+        if (player != null)
+        {
+            NetworkServer.Destroy(player.gameObject);
+        }
+        room.TransferOwner(IsAttachedMember);
+    }
+
+    private bool TryGetReservedSeat(Guid guest, out ReservedSeat seat) =>
+        reservedSeats.TryGetValue(guest, out seat) && seat.ExpiresAt > NetworkTime.time;
+
+    private bool IsAttachedMember(int memberId)
+    {
+        if (!NetworkServer.connections.TryGetValue(memberId, out var connection) || !connection.isAuthenticated)
+        {
+            return false;
+        }
+        return !(authenticator is RoomAdmissionAuthenticator) ||
+            (connection.authenticationData is RoomAdmissionAuthenticator.Admission admission &&
+                activeGuests.TryGetValue(admission.GuestId, out int id) && id == memberId);
+    }
+
+    private void ExpireReservedSeats()
+    {
+        double now = NetworkTime.time;
+        foreach (var reservation in reservedSeats)
+        {
+            if (reservation.Value.ExpiresAt <= now)
+            {
+                expiredSeats.Add(reservation.Key);
+            }
+        }
+        if (expiredSeats.Count == 0)
+        {
+            return;
+        }
+        foreach (Guid guest in expiredSeats)
+        {
+            var seat = reservedSeats[guest];
+            reservedSeats.Remove(guest);
+            ReleaseSeat(seat.PreviousConnection, seat.Player);
+        }
+        expiredSeats.Clear();
+        PublishSession();
+        ReturnEmptyBattleToLobby();
+    }
+
+    private void ReturnEmptyBattleToLobby()
+    {
+        if (serverStopping || !NetworkServer.active || room.Count > 0)
+        {
+            return;
+        }
+        foreach (var connection in new List<NetworkConnectionToClient>(NetworkServer.connections.Values))
+        {
+            if (connection.authenticationData is RoomAdmissionAuthenticator.Admission admission && admission.Spectator)
+            {
+                connection.Disconnect();
+            }
+        }
+        if (InBattle && !NetworkServer.isLoadingScene)
         {
             ServerChangeScene(SceneNavigation.LobbyScenePath);
         }
@@ -280,39 +684,64 @@ public sealed class DogfightNetworkManager : NetworkManager
         if (SceneManager.GetActiveScene().name == SceneNavigation.LobbyScene)
         {
             activeBattle = null;
-            battleConnections.Clear();
             matchStarting = false;
-            room.ResetReady();
+            room.EndBattle();
         }
         base.OnServerSceneChanged(sceneName);
         PublishSession();
         // 也覆盖所有玩家在切场景期间离开的情况。
-        if (!serverStopping && room.Count == 0 && InBattle)
+        ReturnEmptyBattleToLobby();
+    }
+
+    internal void ReturnFinishedBattleToLobby(NetworkBattleMatch battle)
+    {
+        if (!serverStopping && NetworkServer.active && !NetworkServer.isLoadingScene && InBattle &&
+            battle != null && battle == activeBattle && battle.Phase == NetworkRoundPhase.Finished)
         {
             ServerChangeScene(SceneNavigation.LobbyScenePath);
         }
     }
 
-    public void ReturnToLobby(NetworkBattleMatch battle)
-    {
-        if (battle == null || battle.Phase != NetworkRoundPhase.Finished)
-        {
-            return;
-        }
-        RequestSessionAction(SessionAction.ReturnToLobby);
-    }
-
     public void SetLobbyReady(NetworkConnectionToClient connection, LobbyNetworkPlayer player, bool ready)
     {
-        if (!NetworkServer.active || matchStarting || NetworkServer.isLoadingScene || InBattle ||
-            connection == null || !connection.isAuthenticated || !connection.isReady ||
-            connection.identity == null || connection.identity.GetComponent<LobbyNetworkPlayer>() != player ||
-            !room.SetReady(connection.connectionId, ready))
+        if (!CanChangeLobbyPlayer(connection, player) || !room.SetReady(connection.connectionId, ready))
         {
             return;
         }
         player.SetReadyOnServer(ready);
         PublishSession();
+    }
+
+    internal void SetLobbyAircraft(NetworkConnectionToClient connection, LobbyNetworkPlayer player, byte id)
+    {
+        if (!CanChangeLobbyPlayer(connection, player) || aircraftAppearances == null ||
+            aircraftAppearances.Find(id) == null || !room.SelectAircraft(connection.connectionId, id))
+        {
+            return;
+        }
+
+        player.SetAircraftOnServer(id);
+    }
+
+    private bool CanChangeLobbyPlayer(NetworkConnectionToClient connection, LobbyNetworkPlayer player)
+    {
+        return NetworkServer.active && !matchStarting && !NetworkServer.isLoadingScene && !InBattle &&
+            connection != null && connection.isAuthenticated && connection.isReady &&
+            connection.identity != null && player != null &&
+            connection.identity.gameObject == player.gameObject;
+    }
+
+    private byte AircraftForConnection(int connectionId)
+    {
+        if (room.TryGetAircraft(connectionId, out byte selected))
+        {
+            return selected;
+        }
+
+        var entries = aircraftAppearances != null ? aircraftAppearances.Entries : null;
+        return entries != null && entries.Count > 0
+            ? entries[room.Count % entries.Count]?.Id ?? (byte)0
+            : (byte)0;
     }
 
     private void PublishSession()
@@ -323,7 +752,9 @@ public sealed class DogfightNetworkManager : NetworkManager
         }
         foreach (NetworkConnectionToClient connection in NetworkServer.connections.Values)
         {
-            if (connection == null || !connection.isAuthenticated || !room.Contains(connection.connectionId))
+            if (connection == null || !connection.isAuthenticated ||
+                (!spectators.Contains(connection.connectionId) &&
+                    (!room.Contains(connection.connectionId) || !IsAttachedMember(connection.connectionId))))
             {
                 continue;
             }
@@ -339,6 +770,8 @@ public sealed class DogfightNetworkManager : NetworkManager
 
     public void LeaveSession()
     {
+        joinedManagedRoom = false;
+        leavingSession = true;
         if (NetworkServer.active && NetworkClient.active)
         {
             StopHost();
@@ -349,21 +782,63 @@ public sealed class DogfightNetworkManager : NetworkManager
         }
         else if (NetworkClient.active)
         {
+            if (CurrentRoomId != null && NetworkClient.connection?.isAuthenticated == true)
+            {
+                NetworkClient.Send(new SessionRequestMessage { Action = SessionAction.Leave });
+                StartCoroutine(WaitForLeave(NetworkClient.connection));
+                return;
+            }
+            StopClient();
+        }
+    }
+
+    private IEnumerator WaitForLeave(NetworkConnection connection)
+    {
+        yield return new WaitForSecondsRealtime(1f);
+        if (ReferenceEquals(NetworkClient.connection, connection))
+        {
             StopClient();
         }
     }
 
     public override void OnServerAddPlayer(NetworkConnectionToClient connection)
     {
+        var admission = connection.authenticationData as RoomAdmissionAuthenticator.Admission;
+        if (admission?.Spectator == true)
+        {
+            return;
+        }
         if (connection.identity != null)
         {
             Debug.LogError("这个连接已经有玩家对象。");
             return;
         }
 
+        ReservedSeat reservation = null;
+        if (admission != null && !activeGuests.ContainsKey(admission.GuestId))
+        {
+            bool maySpawn = admission.Reconnect
+                ? TryGetReservedSeat(admission.GuestId, out reservation)
+                : !matchStarting && !InBattle && !room.Contains(connection.connectionId) && room.Count < PlayerCapacity;
+            if (!maySpawn)
+            {
+                connection.Disconnect();
+                return;
+            }
+        }
+        int memberId = reservation?.PreviousConnection ?? connection.connectionId;
+        if (reservation != null && reservation.Player != null)
+        {
+            if (NetworkServer.AddPlayerForConnection(connection, reservation.Player.gameObject))
+            {
+                RestoreSeat(admission.GuestId, reservation, connection);
+                PublishSession();
+            }
+            return;
+        }
         bool inBattle = InBattle;
 
-        int seat = inBattle ? battleConnections.IndexOf(connection.connectionId) + 1 : 0;
+        int seat = inBattle ? room.BattleSeatOf(memberId) : 0;
         if (inBattle && (seat == 0 || activeBattle == null))
         {
             Debug.LogError("无法生成战斗玩家：该连接没有席位，或战斗控制器未初始化。", this);
@@ -392,11 +867,16 @@ public sealed class DogfightNetworkManager : NetworkManager
 
         player.name = $"{prefab.name} [connId={connection.connectionId}]";
 
+        byte aircraftId = AircraftForConnection(memberId);
         BattleNetworkPlayer battlePlayer = null;
         if (inBattle)
         {
             battlePlayer = player.GetComponent<BattleNetworkPlayer>();
-            battlePlayer.AssignSeat(activeBattle, seat);
+            battlePlayer.AssignSeat(activeBattle, seat, aircraftId);
+        }
+        else if (player.TryGetComponent(out LobbyNetworkPlayer lobbyPlayer))
+        {
+            lobbyPlayer.SetAircraftOnServer(aircraftId);
         }
 
         if (!NetworkServer.AddPlayerForConnection(connection, player))
@@ -408,12 +888,38 @@ public sealed class DogfightNetworkManager : NetworkManager
         {
             activeBattle.RegisterPlayer(battlePlayer);
         }
-        else
+        else if (reservation == null)
         {
             // 只让成功生成玩家的已认证连接成为成员。顺序同时决定房主移交。
-            room.Join(connection.connectionId);
-            room.SetReady(connection.connectionId, false);
+            room.Join(connection.connectionId, aircraftId);
+        }
+        if (reservation != null)
+        {
+            RestoreSeat(admission.GuestId, reservation, connection);
+        }
+        else if (admission != null)
+        {
+            activeGuests[admission.GuestId] = connection.connectionId;
+        }
+        if (player.TryGetComponent(out LobbyNetworkPlayer restoredLobbyPlayer))
+        {
+            restoredLobbyPlayer.SetReadyOnServer(room.IsReady(connection.connectionId));
         }
         PublishSession();
+    }
+
+    private void RestoreSeat(Guid guest, ReservedSeat reservation, NetworkConnectionToClient connection)
+    {
+        int connectionId = connection.connectionId;
+        int previous = reservation.PreviousConnection;
+        room.Reconnect(previous, connectionId);
+        chatServer.Reconnect(previous, connectionId);
+        reservedSeats.Remove(guest);
+        activeGuests[guest] = connectionId;
+        room.TransferOwner(IsAttachedMember);
+        if (activeBattle != null)
+        {
+            activeBattle.SendBattleSnapshot(connection);
+        }
     }
 }

@@ -16,6 +16,11 @@ namespace DogfightThreatAI.Core.Lobby
         public FlightState Current => _current;
         public FlightState Previous => _previous;
 
+        public void Stop()
+        {
+            _current.Velocity = Vec2.Zero;
+        }
+
         // 根据独立机型配置和活动边界，建立大厅飞机的初始状态。
         public LobbySimulation(AircraftSpec aircraft, Bounds2D movementBounds, Vec2 spawn, float heading)
         {
@@ -28,7 +33,7 @@ namespace DogfightThreatAI.Core.Lobby
         }
 
         // 校验输入和时间步，再由飞行模型推进大厅状态。
-        public void Tick(FlightInput input, float deltaTime)
+        public void Tick(FlightInput input, float deltaTime, float speedMultiplier = 1f, bool sustained = false)
         {
             if (deltaTime <= 0f || float.IsNaN(deltaTime) || float.IsInfinity(deltaTime))
             {
@@ -41,7 +46,14 @@ namespace DogfightThreatAI.Core.Lobby
             input.Throttle = MathF.Max(-1f, MathF.Min(1f, input.Throttle));
             input.Steer = MathF.Max(-1f, MathF.Min(1f, input.Steer));
             _previous = _current;
-            _flight.Step(ref _current, input, deltaTime);
+            if (speedMultiplier > 1f)
+            {
+                _flight.Step(ref _current, input, deltaTime, speedMultiplier, sustained);
+            }
+            else
+            {
+                _flight.Step(ref _current, input, deltaTime);
+            }
         }
 
         static bool Finite(float value)

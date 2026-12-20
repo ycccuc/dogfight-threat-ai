@@ -14,6 +14,24 @@ namespace DogfightThreatAI.Tests
         static readonly Bounds2D Arena = new Bounds2D(new Vec2(-200, -150), new Vec2(200, 150));
 
         [Test]
+        public void AlertsArePerSeatAndIgnoreEliminatedPatrols()
+        {
+            var mission = new PatrolMission(Arena, Cannon, Aircraft,
+                new[] { new PatrolSector(Vec2.Zero, new Vec2(10, 10), 1) },
+                5, 2, 27, 57, playerCount: 2);
+            var enemy = mission.EnemyFrame(0).Current;
+            var near = FlightState.At(enemy.Position + enemy.Forward * 8f);
+            var far = FlightState.At(new Vec2(-80, -80));
+            mission.TickTeam(.02f, new[] { new AircraftCombatFrame(far, far, .42f, false),
+                new AircraftCombatFrame(near, near, .42f, false) });
+            Assert.That(mission.ContactForPlayer(1), Is.EqualTo(PatrolContact.None));
+            Assert.That(mission.ContactForPlayer(2), Is.EqualTo(PatrolContact.Suspicious));
+            mission.Combat.Forfeit(mission.PlayerCount + 1);
+            Assert.That(mission.ContactForPlayer(2), Is.EqualTo(PatrolContact.None));
+            Assert.Throws<System.ArgumentOutOfRangeException>(() => mission.ContactForPlayer(0));
+        }
+
+        [Test]
         public void SquadTargetsAccumulateSeparateVisualEvidence()
         {
             var pilot = new PatrolPilot(Arena, Vec2.Zero, new[] { Vec2.Zero, new Vec2(7, 0) }, 1,

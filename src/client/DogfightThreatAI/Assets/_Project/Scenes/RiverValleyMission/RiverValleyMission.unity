@@ -153,6 +153,7 @@ MonoBehaviour:
   m_EditorClassIdentifier:
   map: {fileID: 11400000, guid: e37aab1fc061770408934e54c1830c83, type: 2}
   targetCamera: {fileID: 1190003246}
+  cameraMargin: 1.2
   sortingOrder: -50
 --- !u!4 &493307951
 Transform:
@@ -290,6 +291,10 @@ PrefabInstance:
     m_TransformParent: {fileID: 0}
     m_Modifications:
     - target: {fileID: 4886330096741342016, guid: 3c2ff9bd297eb9e4f85942c4e23dbec5, type: 3}
+      propertyPath: battleMap
+      value:
+      objectReference: {fileID: 11400000, guid: e37aab1fc061770408934e54c1830c83, type: 2}
+    - target: {fileID: 4886330096741342016, guid: 3c2ff9bd297eb9e4f85942c4e23dbec5, type: 3}
       propertyPath: arenaHalfSize.x
       value: 200
       objectReference: {fileID: 0}
@@ -382,6 +387,8 @@ MonoBehaviour:
   m_EditorClassIdentifier:
   player: {fileID: 3946556647760517939}
   layout: {fileID: 11400000, guid: 632af1375ae74fc481f27450bcf192b0, type: 2}
+  aircraftAppearances: {fileID: 11400000, guid: 341aef129704b794b90d554ac9cb0955, type: 2}
+  aircraftPickerPrefab: {fileID: 5415230053192849055, guid: c06d8e6de79f8734c9110b8de3388057, type: 3}
 --- !u!4 &44845029
 Transform:
   m_ObjectHideFlags: 0

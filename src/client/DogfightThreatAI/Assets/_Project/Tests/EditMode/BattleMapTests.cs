@@ -1,5 +1,7 @@
 using System.Linq;
 using System.Reflection;
+using DogfightThreatAI.Core.Math;
+using DogfightThreatAI.Gameplay.Combat;
 using DogfightThreatAI.Gameplay.Config;
 using DogfightThreatAI.Gameplay.View;
 using DogfightThreatAI.Gameplay.World;
@@ -13,6 +15,105 @@ namespace DogfightThreatAI.Tests.EditMode
     public sealed class BattleMapTests
     {
         const string MapPath = "Assets/_Project/Settings/Maps/RiverValley.asset";
+
+        [TestCase(1)]
+        [TestCase(2)]
+        public void RiverSurfaceHasNoAtlasLinesDuringCameraMovement(int samples)
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+            {
+                Assert.Ignore("Requires a graphics device for actual tile sampling.");
+            }
+            // 用原图集的纯水面填满视口，任何异色像素都意味着采到了图集邻格或底色。
+            var map = Object.Instantiate(AssetDatabase.LoadAssetAtPath<BattleMapData>(MapPath));
+            var go = new GameObject("Water sample");
+            var cam = new GameObject("Water camera").AddComponent<Camera>();
+            var oldTarget = RenderTexture.active;
+            var readback = new Texture2D(640, 345, TextureFormat.RGBA32, false);
+            RenderTexture target = null;
+            try
+            {
+                var fields = new SerializedObject(map);
+                var palette = fields.FindProperty("palette");
+                var water = map.Palette[42];
+                for (int i = 0; i < palette.arraySize; i++)
+                {
+                    palette.GetArrayElementAtIndex(i).objectReferenceValue = water;
+                }
+                fields.ApplyModifiedPropertiesWithoutUndo();
+                cam.enabled = false;
+                cam.orthographic = true;
+                cam.orthographicSize = 5f;
+                cam.allowMSAA = samples > 1;
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = Color.magenta;
+                cam.transform.position = Vector3.back * 10;
+                var view = go.AddComponent<BattleMapView>();
+                fields = new SerializedObject(view);
+                fields.FindProperty("map").objectReferenceValue = map;
+                fields.FindProperty("targetCamera").objectReferenceValue = cam;
+                fields.ApplyModifiedPropertiesWithoutUndo();
+                view.Rebuild();
+                target = new RenderTexture(readback.width, readback.height, 24)
+                {
+                    antiAliasing = samples
+                };
+                cam.targetTexture = target;
+                foreach (float offset in new[] { .013f, .022f, .25f, .5f, 8.017f })
+                {
+                    cam.transform.position = new Vector3(offset, -offset, -10f);
+                    view.RefreshVisibleTiles();
+                    cam.Render();
+                    RenderTexture.active = target;
+                    readback.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
+                    var pixels = readback.GetPixels32();
+                    var reference = pixels[pixels.Length / 2];
+                    Assert.That(reference.g, Is.GreaterThan(200), "Water must be visible");
+                    Assert.That(pixels.Count(c => !c.Equals(reference)), Is.Zero, "Camera offset " + offset);
+                }
+            }
+            finally
+            {
+                RenderTexture.active = oldTarget;
+                cam.targetTexture = null;
+                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(cam.gameObject);
+                Object.DestroyImmediate(target);
+                Object.DestroyImmediate(readback);
+                Object.DestroyImmediate(map);
+            }
+        }
+
+        [Test]
+        public void ChartUsesMapDimensionsAndTileScale()
+        {
+            var map = ScriptableObject.CreateInstance<BattleMapData>();
+            try
+            {
+                var fields = new SerializedObject(map);
+                fields.FindProperty("width").intValue = 120;
+                fields.FindProperty("height").intValue = 80;
+                fields.FindProperty("tileWorldSize").floatValue = .25f;
+                fields.ApplyModifiedPropertiesWithoutUndo();
+                var chart = new PatrolHudPresenter(map.Arena);
+                Assert.That(chart.ChartPosition(new Vec2(-15, -10)), Is.EqualTo(Vector2.zero));
+                Assert.That(chart.ChartPosition(new Vec2(15, 10)), Is.EqualTo(Vector2.one));
+                Assert.That(chart.ChartPosition(Vec2.Zero), Is.EqualTo(Vector2.one * .5f));
+            }
+            finally
+            {
+                Object.DestroyImmediate(map);
+            }
+        }
+
+        [Test]
+        public void ChartSupportsOffsetBoundsAndNearbyEcho()
+        {
+            var chart = new PatrolHudPresenter(new Bounds2D(new Vec2(1, 2), new Vec2(5, 10)));
+            Assert.That(chart.ChartPosition(new Vec2(4, 4)), Is.EqualTo(new Vector2(.75f, .25f)));
+            Assert.That(PatrolHudPresenter.Echo(Vec2.Zero), Does.Contain("附近"));
+            Assert.That(PatrolHudPresenter.Bearing(new Vec2(-8, 8)), Is.EqualTo("西北"));
+        }
 
         [Test]
         public void RiverValley_AllCellsHaveValidSprites_AndMatchExistingArena()

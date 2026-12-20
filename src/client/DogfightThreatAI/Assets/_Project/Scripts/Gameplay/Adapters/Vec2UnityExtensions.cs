@@ -9,6 +9,13 @@ namespace DogfightThreatAI.Gameplay.Adapters
     /// </summary>
     public static class Vec2UnityExtensions
     {
+        // 出生点的局部 +Y 表示世界中的初始航向。贴图偏移仅参与渲染。
+        public static float SpawnHeadingRad(this Transform spawn)
+        {
+            Vector2 forward = spawn.up;
+            return forward.ToCore().AngleRad;
+        }
+
         // 把 Core 向量转换为 Unity 表现层向量。
         public static Vector2 ToUnity(this Vec2 v)
         {

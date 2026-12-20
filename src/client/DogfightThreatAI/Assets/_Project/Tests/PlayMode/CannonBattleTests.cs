@@ -116,6 +116,20 @@ namespace DogfightThreatAI.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator PauseRestoresPreviousSpeedWithoutProjectileHud()
+        {
+            LegacyRamFixture.Activate();
+            Time.timeScale = .5f;
+            _menu.OpenPause();
+            _menu.OpenQuit();
+            yield return null;
+            Assert.That(Time.timeScale, Is.Zero);
+            _menu.OpenPause();
+            _menu.Resume();
+            Assert.That(Time.timeScale, Is.EqualTo(.5f));
+        }
+
+        [UnityTest]
         public IEnumerator QuitConfirmationUsesNativeMenuAndCancelReturnsToPause()
         {
             _menu.OpenPause();

@@ -19,102 +19,82 @@ namespace DogfightThreatAI.Core.AI
     }
 
     /// <summary>由感知驱动的巡逻驾驶员，只输出飞行和开火意图。</summary>
-    public sealed class PatrolPilot
+    public sealed class PatrolPilot : IPilot
     {
-        const float BlindPursuitSeconds = 2.6f;
-        readonly Bounds2D arena;
-        readonly Vec2 center;
-        readonly Vec2[] waypoints;
-        readonly float leash;
-        readonly float turnRate;
-        readonly float cruise;
-        readonly float pursuitSpeed;
-        readonly WeaponSpec weapon;
+        const float MemorySeconds = 11f;
+        const float AttackSpeedRatio = .86f;
         readonly IBehaviorNode<PatrolPilot> tree;
-        readonly int searchSide;
         readonly PatrolPerception[] contacts;
+        PatrolNavigation navigation;
+        PatrolEngagement engagement;
         int targetIndex;
-
         FlightState self;
         Vec2 destination;
-        Vec2 aim;
-        Vec2 retreatPoint;
-        float distance;
         float speed;
-        float retreatTime;
-        float retreatCooldown;
-        float fireCooldown;
-        bool returning;
-        bool damaged;
-        int health;
-        int waypoint;
-        int searchLeg;
-        bool wasLost;
 
         public PatrolPerception Perception => contacts[targetIndex];
         public PatrolContact ContactFor(int playerIndex) => contacts[playerIndex].Contact;
         public PatrolBehavior Behavior { get; private set; }
         public bool WantsFire { get; private set; }
-        public FlightMotionCommand Motion => FlightMotionCommand.SpeedOverride(speed, turnRate);
+        public FlightMotionCommand Motion => FlightMotionCommand.SpeedOverride(speed, navigation.TurnRate);
+
+        bool HasTarget => Perception.Contact == PatrolContact.Confirmed;
+        FlightState? ConfirmedTarget => HasTarget ? Perception.LastSeen : (FlightState?)null;
 
         public PatrolPilot(Bounds2D arena, Vec2 center, Vec2[] waypoints, int side,
             AircraftSpec aircraft, WeaponSpec weapon, float sightRange, float sightHalfAngle, int players = 1)
         {
-            if (waypoints == null || waypoints.Length < 2)
-            {
-                throw new ArgumentException("At least two patrol points are required.", nameof(waypoints));
-            }
-            this.arena = arena;
-            this.center = center;
-            this.waypoints = (Vec2[])waypoints.Clone();
-            this.weapon = weapon;
-            searchSide = side < 0 ? -1 : 1;
-            float patrolRadius = 0f;
-            foreach (Vec2 point in waypoints)
-            {
-                patrolRadius = MathF.Max(patrolRadius, Vec2.Distance(center, point));
-            }
-            leash = patrolRadius + 48f;
-            turnRate = MathF.Min(95f, aircraft.TurnRateDegPerSec);
-            pursuitSpeed = MathF.Min(aircraft.MaxSpeed, 8.2f);
-            cruise = MathF.Min(pursuitSpeed, 4.4f);
+            int searchSide = side < 0 ? -1 : 1;
+            navigation = new PatrolNavigation(arena, center, waypoints, searchSide, aircraft);
+            engagement = new PatrolEngagement(weapon, searchSide);
             contacts = new PatrolPerception[players];
             for (int i = 0; i < contacts.Length; i++)
             {
-                contacts[i] = new PatrolPerception(sightRange, sightHalfAngle, 11f);
+                contacts[i] = new PatrolPerception(sightRange, sightHalfAngle, MemorySeconds);
             }
-            tree = new SelectorNode<PatrolPilot>(
-                Branch(p => p.returning, p => p.Return()),
-                Branch(p => p.ShouldRetreat(), p => p.Retreat()),
-                Branch(p => p.HasTarget && p.CanShoot(), p => p.Attack()),
-                Branch(p => p.HasTarget, p => p.Chase()),
-                Branch(p => p.Perception.Contact == PatrolContact.Lost &&
-                    p.Perception.TimeSinceSeen < BlindPursuitSeconds, p => p.FollowLastHeading()),
-                Branch(p => p.Perception.Contact == PatrolContact.Lost, p => p.Search()),
-                Branch(p => p.Perception.Contact == PatrolContact.Suspicious, p => p.Investigate()),
-                new ActionNode<PatrolPilot>(p =>
-                {
-                    p.Patrol();
-                    return NodeStatus.Running;
-                }));
+            tree = CreateBehaviorTree();
         }
 
-        bool HasTarget => Perception.Contact == PatrolContact.Confirmed;
+        static IBehaviorNode<PatrolPilot> CreateBehaviorTree()
+        {
+            return new SelectorNode<PatrolPilot>(
+                Branch(p => p.navigation.Returning, p => p.Return()),
+                Branch(p => p.engagement.ShouldRetreat, p => p.Retreat()),
+                Branch(p => p.engagement.CanShoot, p => p.Attack()),
+                Branch(p => p.HasTarget, p => p.Chase()),
+                Branch(p => p.Perception.Contact == PatrolContact.Lost &&
+                    p.Perception.TimeSinceSeen < PatrolNavigation.BlindPursuitSeconds, p => p.FollowLastHeading()),
+                Branch(p => p.Perception.Contact == PatrolContact.Lost, p => p.Search()),
+                Branch(p => p.Perception.Contact == PatrolContact.Suspicious, p => p.Investigate()),
+                Run(p => p.Patrol()));
+        }
 
-        static IBehaviorNode<PatrolPilot> Branch(Func<PatrolPilot, bool> condition,
-            Action<PatrolPilot> action) =>
-            new SequenceNode<PatrolPilot>(new ConditionNode<PatrolPilot>(condition),
-                new ActionNode<PatrolPilot>(p =>
-                {
-                    action(p);
-                    return NodeStatus.Running;
-                }));
+        static IBehaviorNode<PatrolPilot> Branch(Func<PatrolPilot, bool> condition, Action<PatrolPilot> action) =>
+            new SequenceNode<PatrolPilot>(new ConditionNode<PatrolPilot>(condition), Run(action));
+
+        static IBehaviorNode<PatrolPilot> Run(Action<PatrolPilot> action) =>
+            new ActionNode<PatrolPilot>(p =>
+            {
+                action(p);
+                return NodeStatus.Running;
+            });
 
         public FlightInput Tick(in FlightState current, in FlightState target,
             int currentHealth, bool tookHit, float dt)
         {
             Perception.Observe(current, target, dt);
             return Plan(current, currentHealth, tookHit, dt);
+        }
+
+        public PilotCommand Decide(in FlightState self, ReadOnlySpan<FlightState?> targets,
+            int health, bool tookHit, float dt)
+        {
+            if (targets.Length != contacts.Length)
+            {
+                throw new ArgumentException("One target slot per player is required.", nameof(targets));
+            }
+            var input = TickTeam(self, targets, health, tookHit, dt);
+            return new PilotCommand(input, Motion, WantsFire);
         }
 
         public FlightInput TickTeam(in FlightState current, ReadOnlySpan<FlightState?> targets,
@@ -124,58 +104,36 @@ namespace DogfightThreatAI.Core.AI
             {
                 contacts[i].Observe(current, targets[i], dt);
             }
-            int next = targetIndex;
-            for (int i = 0; i < contacts.Length; i++)
-            {
-                if (Priority(contacts[i].Contact) > Priority(contacts[next].Contact))
-                {
-                    next = i;
-                }
-            }
-            if (next != targetIndex)
-            {
-                wasLost = false;
-                targetIndex = next;
-            }
-            return Plan(current, currentHealth, tookHit, dt);
+            int previous = targetIndex;
+            targetIndex = SelectTarget();
+            return Plan(current, currentHealth, tookHit, dt, previous != targetIndex);
         }
 
-        static int Priority(PatrolContact contact) => contact == PatrolContact.Confirmed ? 3 :
-            contact == PatrolContact.Lost ? 2 : contact == PatrolContact.Suspicious ? 1 : 0;
+        // 同级接触保持当前目标，只有更高优先级的接触才切换席位。
+        int SelectTarget()
+        {
+            int next = targetIndex;
+            int priority = PatrolPerception.Priority(contacts[next].Contact);
+            for (int i = 0; i < contacts.Length; i++)
+            {
+                int candidate = PatrolPerception.Priority(contacts[i].Contact);
+                if (candidate > priority)
+                {
+                    next = i;
+                    priority = candidate;
+                }
+            }
+            return next;
+        }
 
-        FlightInput Plan(in FlightState current, int currentHealth, bool tookHit, float dt)
+        FlightInput Plan(in FlightState current, int health, bool tookHit, float dt, bool targetChanged = false)
         {
             self = current;
-            health = currentHealth;
-            damaged = tookHit;
-            bool lost = Perception.Contact == PatrolContact.Lost;
-            if (lost && !wasLost)
-            {
-                searchLeg = 0;
-            }
-            wasLost = lost;
-
-            fireCooldown = MathF.Max(0f, fireCooldown - dt);
-            retreatCooldown = MathF.Max(0f, retreatCooldown - dt);
-            retreatTime = MathF.Max(0f, retreatTime - dt);
             WantsFire = false;
-            float homeDistance = Vec2.Distance(center, self.Position);
-            returning = homeDistance > (returning ? leash * .65f : leash);
-            if (HasTarget)
-            {
-                var observation = Perception.LastSeen;
-                distance = Vec2.Distance(self.Position, observation.Position);
-                float lead = MathF.Min(.6f, distance / weapon.ProjectileSpeed);
-                aim = observation.Position + observation.Velocity * lead * .78f;
-            }
-
+            navigation.Update(self.Position, Perception.Contact, targetChanged);
+            engagement.Update(self, ConfirmedTarget, health, tookHit, dt);
             tree.Tick(this);
-            destination = arena.Clamp(destination);
-            var delta = destination - self.Position;
-            float error = delta.SqrMagnitude > .01f
-                ? Vec2.NormalizeAngle(delta.AngleRad - self.Heading) : 0f;
-            float steer = error / MathF.Max(.1f, turnRate * MathF.PI / 180f * .23f);
-            return new FlightInput(1f, MathF.Max(-1f, MathF.Min(1f, steer)));
+            return navigation.Steer(self, destination);
         }
 
         void Go(PatrolBehavior behavior, Vec2 point, float targetSpeed)
@@ -185,97 +143,30 @@ namespace DogfightThreatAI.Core.AI
             speed = targetSpeed;
         }
 
-        void Patrol()
-        {
-            if (Vec2.Distance(self.Position, waypoints[waypoint]) <= 2.5f)
-            {
-                waypoint = (waypoint + 1) % waypoints.Length;
-            }
-            Go(PatrolBehavior.Patrol, waypoints[waypoint], cruise);
-        }
+        void Patrol() =>
+            Go(PatrolBehavior.Patrol, navigation.NextWaypoint(self.Position), navigation.Cruise);
 
-        void Investigate()
-        {
-            Vec2 point = Perception.Clue;
-            if (Vec2.Distance(point, self.Position) < 3f)
-            {
-                point += new Vec2(-self.Forward.Y, self.Forward.X) * (searchSide * 5f);
-            }
-            Go(PatrolBehavior.Investigate, point, cruise);
-        }
+        void Investigate() =>
+            Go(PatrolBehavior.Investigate, navigation.Investigate(self, Perception.Clue), navigation.Cruise);
 
-        void Search()
-        {
-            var last = Perception.LastSeen;
-            Vec2 predicted = LastKnownRouteEnd();
-            Vec2 side = new Vec2(-last.Forward.Y, last.Forward.X) * searchSide;
-            Vec2 point = SearchPoint(predicted, last.Forward, side);
-            if (Vec2.Distance(self.Position, point) < 3f)
-            {
-                searchLeg = (searchLeg + 1) % 3;
-                point = SearchPoint(predicted, last.Forward, side);
-            }
-            Go(PatrolBehavior.Search, point, cruise);
-        }
+        void Search() =>
+            Go(PatrolBehavior.Search, navigation.Search(self.Position, Perception.LastSeen), navigation.Cruise);
 
-        Vec2 LastKnownRouteEnd()
-        {
-            var last = Perception.LastSeen;
-            Vec2 velocity = last.Velocity;
-            return last.Position + (velocity.SqrMagnitude > 1f
-                ? velocity.Normalized * MathF.Min(velocity.Magnitude, pursuitSpeed)
-                : last.Forward * cruise) * BlindPursuitSeconds;
-        }
+        void FollowLastHeading() =>
+            Go(PatrolBehavior.Chase, navigation.LastKnownRouteEnd(Perception.LastSeen), navigation.PursuitSpeed);
 
-        void FollowLastHeading() => Go(PatrolBehavior.Chase, LastKnownRouteEnd(), pursuitSpeed);
-
-        Vec2 SearchPoint(Vec2 predicted, Vec2 forward, Vec2 side)
-        {
-            if (searchLeg == 1)
-            {
-                return predicted + side * 7f + forward * 6f;
-            }
-            return searchLeg == 2 ? predicted - side * 7f : predicted + forward * 3f;
-        }
-
-        bool CanShoot()
-        {
-            float aimError = MathF.Abs(Vec2.NormalizeAngle((aim - self.Position).AngleRad - self.Heading));
-            return distance > 3f && distance < MathF.Min(19f, weapon.ProjectileSpeed * weapon.Lifetime)
-                && aimError < .135f;
-        }
+        void Chase() => Go(PatrolBehavior.Chase, engagement.Aim, navigation.PursuitSpeed);
 
         void Attack()
         {
-            Go(PatrolBehavior.Attack, aim, MathF.Max(cruise, pursuitSpeed * .86f));
-            WantsFire = fireCooldown <= 0f;
-            if (WantsFire)
-            {
-                fireCooldown = searchSide < 0 ? 1.25f : 1.55f;
-            }
+            Go(PatrolBehavior.Attack, engagement.Aim,
+                MathF.Max(navigation.Cruise, navigation.PursuitSpeed * AttackSpeedRatio));
+            WantsFire = engagement.RequestFire();
         }
 
-        void Chase() => Go(PatrolBehavior.Chase, aim, pursuitSpeed);
-        void Return() => Go(PatrolBehavior.Return, center, pursuitSpeed);
+        void Retreat() =>
+            Go(PatrolBehavior.Retreat, engagement.Retreat(self, ConfirmedTarget), navigation.PursuitSpeed);
 
-        bool ShouldRetreat() => retreatTime > 0f ||
-            (retreatCooldown <= 0f && ((HasTarget && distance < 3f) || (health <= 1 && damaged)));
-
-        void Retreat()
-        {
-            if (retreatTime <= 0f)
-            {
-                Vec2 away = HasTarget ? (self.Position - Perception.LastSeen.Position).Normalized : self.Forward;
-                if (away.SqrMagnitude < .01f)
-                {
-                    away = self.Forward;
-                }
-                var side = new Vec2(-away.Y, away.X) * searchSide;
-                retreatPoint = self.Position + away * 9f + side * 5f;
-                retreatTime = 1.9f;
-                retreatCooldown = 7f;
-            }
-            Go(PatrolBehavior.Retreat, retreatPoint, pursuitSpeed);
-        }
+        void Return() => Go(PatrolBehavior.Return, navigation.Center, navigation.PursuitSpeed);
     }
 }

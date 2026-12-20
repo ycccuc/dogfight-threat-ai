@@ -41,28 +41,28 @@ namespace DogfightThreatAI.UI.Navigation
             {
                 return;
             }
-            _loading = LoadScene(StartMenuScene) != null;
+            _loading = LoadSingleAsync(StartMenuScene) != null;
         }
 
         /// <summary>现有菜单在淡出动画结束后调用，保留原来的过渡和输入门控。</summary>
         public static AsyncOperation LoadGameSceneAsync()
         {
-            return LoadScene(GameScene);
+            return LoadSingleAsync(GameScene);
         }
 
         // 通过统一导航入口异步加载大厅场景。
         public static AsyncOperation LoadLobbySceneAsync()
         {
-            return LoadScene(LobbyScene);
+            return LoadSingleAsync(LobbyScene);
         }
 
         public static AsyncOperation LoadPatrolMissionAsync()
         {
-            return LoadScene(PatrolMissionScene);
+            return LoadSingleAsync(PatrolMissionScene);
         }
 
         // 检查场景配置并恢复时间推进，再启动异步加载。
-        static AsyncOperation LoadScene(string sceneName)
+        public static AsyncOperation LoadSingleAsync(string sceneName)
         {
             if (!Application.CanStreamedLevelBeLoaded(sceneName))
             {
@@ -72,6 +72,12 @@ namespace DogfightThreatAI.UI.Navigation
             // 返回时取消可能存在的暂停。Single 卸载上一场景，避免旧飞机、相机、菜单重复存在。
             Time.timeScale = 1f;
             return SceneManager.LoadSceneAsync(sceneName, LoadSceneMode.Single);
+        }
+
+        public static void Restart(Scene scene)
+        {
+            Time.timeScale = 1f;
+            SceneManager.LoadScene(scene.name, LoadSceneMode.Single);
         }
 
         // 注册战斗场景加载回调，避免重复添加导航界面。
@@ -89,7 +95,8 @@ namespace DogfightThreatAI.UI.Navigation
             if (scene.name != GameScene || FindObjectOfType<SceneNavigation>() != null)
             {
                 return;
-            }            // 导航 UI 属于当前游戏场景，返回时随场景一起卸载，不使用 DontDestroyOnLoad。
+            }
+            // 导航 UI 属于当前游戏场景，返回时随场景一起卸载，不使用 DontDestroyOnLoad。
             var root = new GameObject("Game Navigation", typeof(RectTransform));
             SceneManager.MoveGameObjectToScene(root, scene);
             var navigation = root.AddComponent<SceneNavigation>();

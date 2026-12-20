@@ -43,11 +43,21 @@ namespace DogfightThreatAI.UI.Menu
         bool _reduceMotion;
         bool _panelBusy;
         int _readyFrame;
+        static (string Title, string Message, System.Action Reconnect)? pendingNetworkNotice;
+
+        public static void NotifyRoomDisconnected(System.Action reconnect = null) =>
+            pendingNetworkNotice = ("联机连接中断", reconnect == null
+                ? "已返回主菜单。请重新进入联机大厅，刷新房间列表。"
+                : "战斗服会短暂保留原席位。选择「重连」可尝试返回房间。", reconnect);
+
+        public static void NotifyNetworkIssue(string title, string message) =>
+            pendingNetworkNotice = (title, message, null);
 
         // 注册场景加载入口，兼容关闭 Domain Reload 的编辑器设置。
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Register()
         {
+            pendingNetworkNotice = null;
             MenuPreferences.ApplySaved();
             SceneManager.sceneLoaded -= OnSceneLoaded;
             SceneManager.sceneLoaded += OnSceneLoaded;
@@ -82,6 +92,14 @@ namespace DogfightThreatAI.UI.Menu
             }
             Phase = MenuPhase.AwaitInput;
             _readyFrame = Time.frameCount + 1;
+        }
+
+        void Start()
+        {
+            if (pendingNetworkNotice.HasValue)
+            {
+                RevealMenu();
+            }
         }
 
         // 连接已序列化的按钮，补齐大厅入口并设置菜单初始状态。
@@ -340,6 +358,37 @@ namespace DogfightThreatAI.UI.Menu
             Phase = MenuPhase.Menu;
             _menu.interactable = _menu.blocksRaycasts = true;
             EventSystem.current.SetSelectedGameObject(_start.gameObject);
+            if (pendingNetworkNotice.HasValue)
+            {
+                var notice = pendingNetworkNotice.Value;
+                pendingNetworkNotice = null;
+                var rect = OpenPanel(notice.Title, notice.Message, _lobby);
+                if (notice.Reconnect == null)
+                {
+                    _ui.Button("DismissDisconnect", rect, "确定", 26, 68, 690, 340, 60, ClosePanel);
+                }
+                else
+                {
+                    var retry = _ui.Button("ReconnectRoom", rect, "重连", 26, 440, 690, 340, 60,
+                        () => StartCoroutine(ReconnectToLobby(notice.Reconnect)));
+                    var dismiss = _ui.Button("DismissDisconnect", rect, "关闭", 26, 68, 690, 340, 60, ClosePanel);
+                    MenuUi.Navigation(retry, dismiss);
+                }
+            }
+        }
+
+        IEnumerator ReconnectToLobby(System.Action queue)
+        {
+            if (Phase != MenuPhase.Panel || _panelBusy)
+            {
+                yield break;
+            }
+            yield return HidePanel();
+            if (SceneNavigation.CanLoadLobbyScene)
+            {
+                queue();
+            }
+            StartLobby();
         }
 
         // 使用非缩放时间调整透明度，并尊重减少动态效果设置。

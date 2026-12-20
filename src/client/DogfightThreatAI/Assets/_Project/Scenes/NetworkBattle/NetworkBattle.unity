@@ -209,6 +209,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   map: {fileID: 11400000, guid: e37aab1fc061770408934e54c1830c83, type: 2}
   targetCamera: {fileID: 1190003246}
+  cameraMargin: 1.2
   sortingOrder: -50
 --- !u!4 &493307951
 Transform:
@@ -592,6 +593,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: c36b73cb345bc7047888e5c91252bf0e, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
+  battleMap: {fileID: 11400000, guid: e37aab1fc061770408934e54c1830c83, type: 2}
   worldSize: {x: 400, y: 300}
   cellSize: 4
   drawInPlayMode: 0
@@ -607,6 +609,10 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 0}
     m_Modifications:
+    - target: {fileID: 3368273615226249947, guid: 4ef0f21cbf5b58f468dbd9be860ed895, type: 3}
+      propertyPath: battleMap
+      value:
+      objectReference: {fileID: 11400000, guid: e37aab1fc061770408934e54c1830c83, type: 2}
     - target: {fileID: 4947858506335693045, guid: 4ef0f21cbf5b58f468dbd9be860ed895, type: 3}
       propertyPath: combat
       value: 
@@ -687,6 +693,10 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 0}
     m_Modifications:
+    - target: {fileID: 4886330096741342016, guid: 3c2ff9bd297eb9e4f85942c4e23dbec5, type: 3}
+      propertyPath: battleMap
+      value:
+      objectReference: {fileID: 11400000, guid: e37aab1fc061770408934e54c1830c83, type: 2}
     - target: {fileID: 4886330096741342016, guid: 3c2ff9bd297eb9e4f85942c4e23dbec5, type: 3}
       propertyPath: arenaHalfSize.x
       value: 200
@@ -824,6 +834,7 @@ MonoBehaviour:
   syncDirection: 0
   syncMode: 0
   syncInterval: 0
+  battleMap: {fileID: 11400000, guid: e37aab1fc061770408934e54c1830c83, type: 2}
   weapon: {fileID: 11400000, guid: 922e8baf79d02744ead7921550abd390, type: 2}
   maxHealth: 5
   invulnerabilitySeconds: 0.7

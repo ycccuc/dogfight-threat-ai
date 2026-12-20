@@ -16,6 +16,26 @@ namespace DogfightThreatAI.Editor
         {
             EditorSceneManager.playModeStartScene = null;
         }
+
+        [MenuItem("Tools/Dogfight Threat AI/测试联机选机")]
+        public static void PreviewLobbyAircraft()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                return;
+            }
+
+            var lobby = AssetDatabase.LoadAssetAtPath<SceneAsset>(SceneNavigation.LobbyScenePath);
+            if (lobby == null)
+            {
+                Debug.LogError("找不到机库大厅场景。");
+                return;
+            }
+
+            EditorSceneManager.playModeStartScene = lobby;
+            SessionState.SetBool(DogfightNetworkManager.EditorLobbyPreviewKey, true);
+            EditorApplication.isPlaying = true;
+        }
         const string MenuPath = SceneNavigation.StartMenuScenePath;
 
         // 在编辑器加载后安排游戏入口配置。
@@ -26,6 +46,7 @@ namespace DogfightThreatAI.Editor
             {
                 if (state == PlayModeStateChange.EnteredEditMode)
                 {
+                    SessionState.EraseBool(DogfightNetworkManager.EditorLobbyPreviewKey);
                     ConfigurePlayEntry();
                 }
             };

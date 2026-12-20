@@ -6,10 +6,12 @@ using DogfightThreatAI.Core.Flight;
 using DogfightThreatAI.Core.Math;
 using DogfightThreatAI.Gameplay;
 using DogfightThreatAI.Gameplay.Combat;
+using DogfightThreatAI.Gameplay.Config;
 using DogfightThreatAI.Gameplay.InputSource;
 using DogfightThreatAI.Gameplay.View;
 using DogfightThreatAI.Gameplay.World;
 using DogfightThreatAI.UI.Menu;
+using DogfightThreatAI.UI;
 using DogfightThreatAI.UI.Battle;
 using DogfightThreatAI.UI.Navigation;
 using NUnit.Framework;
@@ -31,12 +33,13 @@ namespace DogfightThreatAI.Tests.Menu
         {
             yield return SceneManager.LoadSceneAsync(SceneNavigation.PatrolMissionScene, LoadSceneMode.Single);
             var controller = Object.FindObjectOfType<PatrolMissionController>();
-            var layout = typeof(PatrolMissionController).GetField("layout", Private).GetValue(controller);
+            var layout = (PatrolMissionLayout)typeof(PatrolMissionController).GetField("layout", Private).GetValue(controller);
             var solo = GameObject.Find("Patrol aircraft 1").GetComponent<SpriteRenderer>();
             var match = new GameObject("Coop scale test");
-            var view = System.Type.GetType("NetworkPatrolView, Assembly-CSharp", throwOnError: true);
-            System.Activator.CreateInstance(view, match.transform, layout,
-                (System.Action)(() => { }), (System.Action)(() => { }));
+            var map = Object.FindObjectOfType<BattleMapView>().Map;
+            var player = Object.FindObjectOfType<PlayerController>();
+            Assert.That(player.ArenaBounds, Is.EqualTo(map.Arena));
+            var view = new NetworkPatrolView(match.transform, layout, map.Arena, controller.Mission.PlayerCount, () => { });
             yield return null;
 
             var canvas = match.GetComponentInChildren<Canvas>();
@@ -52,6 +55,8 @@ namespace DogfightThreatAI.Tests.Menu
             Assert.That(remote.transform.lossyScale.y,
                 Is.EqualTo(solo.transform.lossyScale.y).Within(.001f));
             Assert.That(remote.GetComponentInParent<Canvas>(), Is.Null);
+            view.Dispose();
+            Object.Destroy(match);
         }
 
         [UnityTest]
@@ -102,13 +107,24 @@ namespace DogfightThreatAI.Tests.Menu
             var player = Object.FindObjectsOfType<PlayerController>().Single();
             Assert.That(player.isActiveAndEnabled, Is.True);
             Assert.That(player.Ship, Is.Not.Null);
-            Assert.That(player.GetComponentInChildren<SpriteRenderer>().sprite, Is.EqualTo(player.Ship.BodySprite));
+            var baseShip = player.Ship;
+            var picker = hud.GetComponentInChildren<AircraftPickerView>();
+            Assert.That(picker, Is.Not.Null);
+            var preview = picker.transform.Find("Preview").GetComponent<Image>();
+            Assert.That(preview.sprite.name, Is.EqualTo("ship_0000"));
+            Click(picker.transform.Find("PreviousAircraft").GetComponent<Button>());
+            Assert.That(preview.sprite.name, Is.EqualTo("ship_0017"));
+            Sprite selectedSprite = preview.sprite;
+            yield return null;
+            Assert.That(player.GetComponentInChildren<SpriteRenderer>().sprite, Is.SameAs(selectedSprite));
+            Assert.That(player.Ship, Is.SameAs(baseShip));
             Assert.That(Camera.main, Is.Not.Null);
             Assert.That(Camera.main.GetComponent<CameraFollow>().isActiveAndEnabled, Is.True);
             var input = player.gameObject.AddComponent<IntegrationFlightInput>();
             typeof(PlayerController).GetField("inputSource", Private).SetValue(player, input);
             var initialEnemy = mission.EnemyFrame(0).Current.Position;
             Click(hud.GetComponentsInChildren<Button>().Single(button => button.name == "Primary action"));
+            Assert.That(picker.gameObject.activeInHierarchy, Is.False);
             Vector3 initial = player.transform.position;
             yield return new WaitForSeconds(.6f);
             Assert.That(Vector3.Distance(initial, player.transform.position), Is.GreaterThan(.05f),
@@ -158,6 +174,11 @@ namespace DogfightThreatAI.Tests.Menu
             Assert.That(controller.Mission.CollectedCount, Is.Zero);
             Assert.That(controller.Mission.Combat.Health(PatrolMission.PlayerSeat), Is.EqualTo(5));
             Assert.That(Time.timeScale, Is.Zero);
+            picker = hud.GetComponentInChildren<AircraftPickerView>();
+            Assert.That(picker.transform.Find("Preview").GetComponent<Image>().sprite, Is.SameAs(selectedSprite));
+            yield return null;
+            Assert.That(Object.FindObjectOfType<PlayerController>().GetComponentInChildren<SpriteRenderer>().sprite,
+                Is.SameAs(selectedSprite));
             Click(hud.GetComponentsInChildren<Button>().Single(button => button.name == "Primary action"));
             controller.Mission.Combat.Forfeit(PatrolMission.PlayerSeat);
             yield return new WaitForSecondsRealtime(.15f);

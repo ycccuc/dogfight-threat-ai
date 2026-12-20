@@ -33,6 +33,28 @@ namespace DogfightThreatAI.Tests.EditMode
         }
 
         [Test]
+        public void SimultaneousFinishPreservesEventOrderAndFreezesTheDuel()
+        {
+            var duel = new ProjectileCombatSimulation(Weapon(), 1, 0f);
+            var a = FlightState.At(Vec2.Zero);
+            var b = FlightState.At(new Vec2(10, 0), MathF.PI);
+            var first = new AircraftCombatFrame(a, a, .5f, true);
+            var second = new AircraftCombatFrame(b, b, .5f, true);
+            duel.Tick(.02f, first, second);
+            duel.Tick(.25f, first, second);
+            Assert.That(duel.IsFinished, Is.True);
+            Assert.That(duel.Status.HitSequence, Is.EqualTo(1));
+            Assert.That(duel.Events.Select(e => e.AircraftId), Is.EqualTo(new[] { 1, 1, 2, 2 }));
+            Assert.That(duel.Events.Select(e => e.Kind), Is.EqualTo(new[] {
+                WeaponEventKind.Hit, WeaponEventKind.Destroyed, WeaponEventKind.Hit, WeaponEventKind.Destroyed }));
+            Assert.That(duel.Projectiles, Is.Empty);
+            float elapsed = duel.Status.ElapsedTime;
+            duel.Tick(.02f, first, second);
+            Assert.That(duel.Status.ElapsedTime, Is.EqualTo(elapsed));
+            Assert.That(duel.Events, Is.Empty);
+        }
+
+        [Test]
         public void HoldingFireRespectsSharedCooldown()
         {
             var s = new ProjectileCombatSimulation(Weapon(), 5, .7f);

@@ -154,6 +154,34 @@ namespace DogfightThreatAI.Core.Combat
         public PatrolBehavior EnemyBehavior(int index) => pilots[index].Behavior;
         public PatrolContact EnemyContact(int index) => pilots[index].Perception.Contact;
         public PatrolContact EnemyContactFor(int index, int seat) => pilots[index].ContactFor(seat - 1);
+
+        // 单机和服务端共用同一个席位的警戒状态，优先级不依赖枚举的数值顺序。
+        public PatrolContact ContactForPlayer(int seat)
+        {
+            if (seat < 1 || seat > PlayerCount)
+            {
+                throw new ArgumentOutOfRangeException(nameof(seat));
+            }
+            var result = PatrolContact.None;
+            for (int i = 0; i < EnemyCount; i++)
+            {
+                if (EnemyHealth(i) <= 0)
+                {
+                    continue;
+                }
+                var contact = EnemyContactFor(i, seat);
+                if (contact == PatrolContact.Confirmed)
+                {
+                    return contact;
+                }
+                if (PatrolPerception.Priority(contact) > PatrolPerception.Priority(result))
+                {
+                    result = contact;
+                }
+            }
+            return result;
+        }
+
         public bool IsCollected(int index) => CollectedBy(index) != 0;
         public int CollectedBy(int index) => collectedBy[index];
 
@@ -215,13 +243,13 @@ namespace DogfightThreatAI.Core.Combat
                     continue;
                 }
 
-                var pilot = pilots[i];
+                IPilot pilot = pilots[i];
                 int frame = i + PlayerCount;
                 var previous = frames[frame].Current;
                 var next = previous;
-                var input = pilot.TickTeam(previous, targets, hp, tookHit[i], dt);
-                enemyFlight.Step(ref next, input, dt, pilot.Motion);
-                frames[frame] = new AircraftCombatFrame(previous, next, EnemyRadius, pilot.WantsFire);
+                var command = pilot.Decide(previous, targets, hp, tookHit[i], dt);
+                enemyFlight.Step(ref next, command.Input, dt, command.Motion);
+                frames[frame] = new AircraftCombatFrame(previous, next, EnemyRadius, command.WantsFire);
             }
 
             Combat.Tick(dt, frames);

@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
-using DogfightThreatAI.Core.AI;
+using DogfightThreatAI.Gameplay.Adapters;
 using DogfightThreatAI.Core.Math;
 using DogfightThreatAI.Gameplay.Combat;
 using DogfightThreatAI.Gameplay.Config;
 using DogfightThreatAI.UI.Battle;
 using Mirror;
 using UnityEngine;
+
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("DogfightThreatAI.Tests.PlayMode")]
 
 /// <summary>Client-side mission journal, patrol snapshots and collision effects.</summary>
 internal sealed class NetworkPatrolView
@@ -16,24 +18,22 @@ internal sealed class NetworkPatrolView
     readonly PatrolMissionEffects effects;
     readonly GameObject worldRoot;
     readonly SpriteRenderer[] enemies;
-    readonly bool[] records;
     readonly float[] collisionUntil;
     readonly List<(double Time, Vector3[] Poses)> snapshots = new List<(double, Vector3[])>(16);
-    static readonly string[] Bearings = { "北", "东北", "东", "东南", "南", "西南", "西", "西北" };
-    float nextStatusUpdate, feedbackUntil;
+    readonly PatrolHudPresenter presenter;
+    float nextStatusUpdate;
     NetworkRoundPhase phase = (NetworkRoundPhase)byte.MaxValue;
     bool menuOpen;
-    bool resultCanReturn;
+    readonly BattleSpectatorCamera spectatorCamera;
 
-    public bool BlocksInput => menuOpen;
+    public bool BlocksInput => menuOpen || phase != NetworkRoundPhase.Fighting;
 
-    public NetworkPatrolView(Transform parent, PatrolMissionLayout layout, Action lobby, Action leave)
+    public NetworkPatrolView(Transform parent, PatrolMissionLayout layout, Bounds2D arena, int teamSize, Action leave)
     {
         this.layout = layout;
-        var root = new GameObject("Coop patrol HUD", typeof(RectTransform));
-        root.transform.SetParent(parent, false);
-        hud = root.AddComponent<PatrolMissionHud>();
-        layout.BuildHud(hud, lobby, leave);
+        spectatorCamera = new BattleSpectatorCamera(teamSize);
+        presenter = new PatrolHudPresenter(arena);
+        hud = presenter.Create(parent, "Coop patrol HUD", layout, null, leave);
         hud.UseNetworkLabels();
         hud.ShowNetworkWaiting();
         // 飞机、物品与火花都用世界坐标渲染，和 HUD 的分辨率缩放分离。
@@ -41,7 +41,6 @@ internal sealed class NetworkPatrolView
         worldRoot.transform.SetParent(parent, false);
         effects = worldRoot.AddComponent<PatrolMissionEffects>();
         effects.Build(layout.PickupPoints());
-        records = new bool[layout.Pickups.Length];
         int count = 0;
         foreach (var sector in layout.Sectors)
         {
@@ -51,11 +50,7 @@ internal sealed class NetworkPatrolView
         collisionUntil = new float[count];
         for (int i = 0; i < count; i++)
         {
-            var aircraft = new GameObject($"Remote patrol {i + 1}");
-            aircraft.transform.SetParent(worldRoot.transform, false);
-            var sprite = aircraft.AddComponent<SpriteRenderer>();
-            sprite.sprite = layout.EnemyAircraft.BodySprite;
-            sprite.sortingOrder = 12;
+            var sprite = PatrolHudPresenter.CreateAircraft(worldRoot.transform, layout, $"Remote patrol {i + 1}");
             sprite.enabled = false;
             enemies[i] = sprite;
         }
@@ -84,19 +79,18 @@ internal sealed class NetworkPatrolView
         }
         if (local)
         {
-            Feedback("机身碰撞  ·  机体 -1", true);
+            presenter.Feedback("机身碰撞  ·  机体 -1", true, 1.6f);
         }
     }
 
     public void Present(NetworkRoundPhase current, BattleNetworkPlayer local, IList<int> enemyHealth,
-        IList<int> sectors, IList<int> pickups, bool won, float elapsed)
+        IList<int> sectors, IList<int> pickups, bool won, float elapsed, int survivingPlayers, float returnProgress)
     {
-        bool canReturn = NetworkManager.singleton is DogfightNetworkManager manager && manager.IsLocalRoomOwner;
-        bool permissionChanged = canReturn != resultCanReturn;
-        resultCanReturn = canReturn;
+        var manager = NetworkManager.singleton as DogfightNetworkManager;
+        bool canUseKeys = Application.isFocused && (manager == null || !manager.ChatBlocksInput);
         bool phaseChanged = phase != current;
         phase = current;
-        if (current == NetworkRoundPhase.Fighting && Application.isFocused)
+        if (current == NetworkRoundPhase.Fighting && canUseKeys)
         {
             if (Input.GetKeyDown(KeyCode.Escape))
             {
@@ -119,22 +113,30 @@ internal sealed class NetworkPatrolView
         {
             CloseMenu();
         }
+        bool guest = manager != null && manager.IsSpectating;
+        bool watch = current == NetworkRoundPhase.Fighting && (guest || (local != null && local.Health <= 0));
+        int direction = watch && !menuOpen && canUseKeys ? BattleSpectatorCamera.ReadDirection() : 0;
+        var previousView = spectatorCamera.Target;
+        bool wasSpectating = spectatorCamera.Active;
+        BattleNetworkPlayer viewpoint = spectatorCamera.Present(local, watch, direction);
 
         RenderPatrols(enemyHealth);
         effects.Present();
-        if (feedbackUntil > 0f && Time.unscaledTime >= feedbackUntil)
-        {
-            feedbackUntil = 0f;
-            hud.PresentFeedback("", false);
-        }
+        presenter.UpdateFeedback();
         hud.PresentIntro(elapsed);
-        if (local != null)
+        if (viewpoint != null)
         {
-            Vector3 position = local.RenderPosition;
-            hud.PresentPosition(layout.ChartPosition(new Vec2(position.x, position.y)));
-            hud.PresentBoost(local.BoostEnergy01);
+            Vector3 position = viewpoint.RenderPosition;
+            hud.PresentPosition(presenter.ChartPosition(new Vec2(position.x, position.y)));
         }
-        if (!phaseChanged && !permissionChanged && Time.unscaledTime < nextStatusUpdate)
+        hud.PresentBoost(viewpoint != null ? viewpoint.BoostEnergy01 : 0f);
+        if (!phaseChanged && current == NetworkRoundPhase.Finished)
+        {
+            hud.PresentNetworkReturnTransition(returnProgress);
+        }
+        if (!phaseChanged && wasSpectating == spectatorCamera.Active &&
+            ReferenceEquals(previousView, spectatorCamera.Target) &&
+            Time.unscaledTime < nextStatusUpdate)
         {
             return;
         }
@@ -161,27 +163,27 @@ internal sealed class NetworkPatrolView
         for (int i = 0; i < pickups.Count; i++)
         {
             int seat = pickups[i];
-            string collector = seat == 0 ? null : local != null && local.Seat == seat ? "你拾取" : $"队友 {seat} 号拾取";
-            if (seat > 0 && !records[i])
+            if (seat > 0)
             {
-                records[i] = true;
-                effects.Collect(i);
-                hud.ShowPickup($"{collector}  {layout.Pickups[i].name}  {collected}/{records.Length}");
+                string collector = local != null && local.Seat == seat ? "你拾取" : $"队友 {seat} 号拾取";
+                presenter.PresentPickup(i, collected, effects, collector);
             }
-            hud.PresentCollection(i, layout.Pickups[i].name, seat > 0, collected, collector);
+            else
+            {
+                hud.PresentCollection(i, layout.Pickups[i].name, false, collected);
+            }
         }
-        string alert = local == null ? "" : local.Health <= 0 ? "已击毁 · 等待队友完成任务" :
-            local.PatrolContact == PatrolContact.Confirmed ? "敌机已发现你" :
-            local.PatrolContact == PatrolContact.Lost ? "敌机正在搜索" :
-            local.PatrolContact == PatrolContact.Suspicious ? "敌机起疑" : "";
-        string radar = RemainingBearing(local, enemyHealth, remaining);
+        string alert = spectatorCamera.Active ? spectatorCamera.Label(survivingPlayers, guest) : local == null ? "" :
+            PatrolHudPresenter.Alert(local.PatrolContact);
+        string radar = RemainingBearing(viewpoint, enemyHealth, remaining);
         hud.PresentStatus(remaining, enemies.Length, cleared, sectors.Count,
-            local != null ? local.Health : 0, layout.PlayerHealth, local != null ? local.CannonReady01 : 1f,
+            viewpoint != null ? viewpoint.Health : 0, layout.PlayerHealth, viewpoint != null ? viewpoint.CannonReady01 : 0f,
             "队伍目标 · 清剿全部巡逻机", alert, radar);
-        if ((phaseChanged || permissionChanged) && current == NetworkRoundPhase.Finished)
+        if (phaseChanged && current == NetworkRoundPhase.Finished)
         {
             hud.ShowResult(won, enemies.Length - remaining, enemies.Length, elapsed, collected,
-                records.Length, canReturn);
+                layout.Pickups.Length, autoReturn: true);
+            hud.PresentNetworkReturnTransition(returnProgress);
         }
     }
 
@@ -196,8 +198,7 @@ internal sealed class NetworkPatrolView
             if (enemyHealth[i] > 0)
             {
                 Vector2 relative = (Vector2)(snapshots[snapshots.Count - 1].Poses[i] - local.RenderPosition);
-                int direction = Mathf.RoundToInt(Mathf.Repeat(Mathf.Atan2(relative.x, relative.y) * Mathf.Rad2Deg, 360f) / 45f) % 8;
-                return $"末架回波  {Bearings[direction]} · 约 {Mathf.Max(5, Mathf.RoundToInt(relative.magnitude / 5f) * 5)}";
+                return PatrolHudPresenter.Echo(relative.ToCore());
             }
         }
         return "";
@@ -233,12 +234,6 @@ internal sealed class NetworkPatrolView
                 Quaternion.Euler(0, 0, angle - layout.EnemyAircraft.VisualForwardOffsetDeg));
             sprite.color = PatrolMissionEffects.CollisionTint(Color.white, collisionUntil[i] - Time.unscaledTime);
         }
-    }
-
-    void Feedback(string message, bool damage)
-    {
-        hud.PresentFeedback(message, damage);
-        feedbackUntil = Time.unscaledTime + 1.6f;
     }
 
     void CloseMenu()

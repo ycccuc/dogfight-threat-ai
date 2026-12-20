@@ -26,7 +26,9 @@ namespace DogfightThreatAI.Gameplay
         [SerializeField] Rigidbody2D body;
         [SerializeField] PlayerView view;
 
-        [Header("战场边界（固定镜头方案用）")]
+        [Header("战场边界")]
+        [SerializeField] BattleMapData battleMap;
+        // 无地图的独立测试场景保留手动边界。
         [Tooltip("以世界原点为中心的半尺寸。\n" +
                  "Orthographic Size = 5、16:9 时，屏幕可见半高 5、半宽约 8.9。\n" +
                  "填 (8.5, 4.5) 左右可以让飞机刚好在屏幕内活动。\n" +
@@ -35,6 +37,7 @@ namespace DogfightThreatAI.Gameplay
 
         FlightModel _model;
         FlightState _state;
+        Sprite appearance;
 
         // 上一个固定步的状态，只给渲染插值用（不进 FlightModel，保持模拟层纯粹）
         FlightState _previous;
@@ -45,11 +48,17 @@ namespace DogfightThreatAI.Gameplay
         public FlightState State => _state;
         /// <summary>本次真实固定步开始时的状态，供接触扫掠检测读取。</summary>
         public FlightState PreviousState => _hasPrevious ? _previous : _state;
-        public Bounds2D? ArenaBounds => arenaHalfSize.x > 0f && arenaHalfSize.y > 0f
+        public Bounds2D? ArenaBounds => battleMap != null ? battleMap.Arena :
+            arenaHalfSize.x > 0f && arenaHalfSize.y > 0f
             ? Bounds2D.Centered(new Vec2(arenaHalfSize.x, arenaHalfSize.y)) : (Bounds2D?)null;
         public bool IsInitialized
         {
             get; private set;
+        }
+
+        public void SetAppearance(Sprite sprite)
+        {
+            appearance = sprite;
         }
 
         // 为编辑器新建组件补齐刚体引用。
@@ -82,19 +91,9 @@ namespace DogfightThreatAI.Gameplay
                 return;
             }
 
-            // 战场边界：半尺寸为正才启用，否则视为无限世界
-            Bounds2D? arena = null;
-            if (arenaHalfSize.x > 0f && arenaHalfSize.y > 0f)
-            {
-                arena = Bounds2D.Centered(new Vec2(arenaHalfSize.x, arenaHalfSize.y));
-            }
-            _model = FlightModel.From(AircraftSpecAdapter.ToSpec(ship), arena);
+            _model = FlightModel.From(AircraftSpecAdapter.ToSpec(ship), ArenaBounds);
 
-            // 初始机头朝向 = 美术上机头的朝向。
-            // Kenney 的舰船图朝上（偏移 90°），所以初始就朝 +Y 飞，视觉和物理一致；
-            // 如果换成朝右的图，只需改 AircraftData 的 Visual Forward Offset，不用改代码。
-            _state = FlightState.At(new Vec2(transform.position.x, transform.position.y),
-                                    ship.VisualForwardOffsetDeg * Mathf.Deg2Rad);
+            _state = FlightState.At(new Vec2(transform.position.x, transform.position.y), transform.SpawnHeadingRad());
 
             if (view != null)
             {
@@ -137,10 +136,9 @@ namespace DogfightThreatAI.Gameplay
             {
                 return;
             }
-            float alpha = Time.fixedDeltaTime > 0f
-                ? Mathf.Clamp01((Time.time - Time.fixedTime) / Time.fixedDeltaTime)
-                : 0f;
-            view.Render(_state, _hasPrevious ? _previous : _state, alpha, ship.BodySprite);
+            float alpha = SimulationTime.Interpolation(0f);
+            view.Render(_state, _hasPrevious ? _previous : _state, alpha,
+                appearance != null ? appearance : ship.BodySprite);
         }
     }
 }

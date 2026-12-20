@@ -42,13 +42,6 @@ namespace DogfightThreatAI.Editor
             if (player == null)
             {
                 throw new InvalidOperationException("The player controller is missing.");
-            }            // 物理边界不变；镜头多留出机身/预警走廊的边距，避免墙角玩家永远不满足可见起手条件。
-            var cameraFollow = Camera.main != null ? Camera.main.GetComponent<CameraFollow>() : null;
-            if (cameraFollow != null)
-            {
-                var cameraSettings = new SerializedObject(cameraFollow);
-                cameraSettings.FindProperty("worldHalfSize").vector2Value = new Vector2(201.2f, 151.2f);
-                cameraSettings.ApplyModifiedPropertiesWithoutUndo();
             }
 
             UpdateAircraftHitboxPrefab(PlayerPrefabPath);
@@ -108,6 +101,10 @@ namespace DogfightThreatAI.Editor
             PrefabUtility.RecordPrefabInstancePropertyModifications(adapter);
             PrefabUtility.RecordPrefabInstancePropertyModifications(enemy.transform);
 
+            if (Object.FindObjectOfType<DogfightThreatAI.Gameplay.World.BattleMapView>() != null)
+            {
+                BattleMapBindings.BindActiveScene();
+            }
             EditorSceneManager.MarkSceneDirty(scene);
             if (!EditorSceneManager.SaveScene(scene))
             {
@@ -143,7 +140,6 @@ namespace DogfightThreatAI.Editor
             {
                 var settings = new SerializedObject(root.GetComponent<PlayerController>());
                 settings.FindProperty("ship").objectReferenceValue = aircraft;
-                settings.FindProperty("arenaHalfSize").vector2Value = new Vector2(200f, 150f);
                 settings.ApplyModifiedPropertiesWithoutUndo();
                 var aiSettings = new SerializedObject(root.GetComponent<ChaseAiInputSource>());
                 aiSettings.FindProperty("target").objectReferenceValue = null;
@@ -194,6 +190,10 @@ namespace DogfightThreatAI.Editor
                 combat.Enemy.transform.position != enemyPosition)
             {
                 throw new InvalidOperationException("The collision upgrade must preserve both aircraft spawn positions.");
+            }
+            if (Object.FindObjectOfType<DogfightThreatAI.Gameplay.World.BattleMapView>() != null)
+            {
+                BattleMapBindings.BindActiveScene();
             }
             EditorSceneManager.MarkSceneDirty(scene);
             if (!EditorSceneManager.SaveScene(scene))
@@ -275,7 +275,6 @@ namespace DogfightThreatAI.Editor
 
                 var settings = new SerializedObject(controller);
                 settings.FindProperty("inputSource").objectReferenceValue = adapter;
-                settings.FindProperty("arenaHalfSize").vector2Value = new Vector2(200f, 150f);
                 settings.ApplyModifiedPropertiesWithoutUndo();
                 foreach (var renderer in root.GetComponentsInChildren<SpriteRenderer>())
                 {

@@ -1,3 +1,4 @@
+using DogfightThreatAI.UI;
 using Mirror;
 using UnityEngine;
 using UnityEngine.UI;
@@ -8,6 +9,10 @@ public sealed class LobbyReadyPanel : MonoBehaviour
     [SerializeField] private Button readyButton;
     [SerializeField] private Text buttonText;
     [SerializeField] private Text countText;
+    [SerializeField] private AircraftPickerView aircraftPicker;
+
+    private int displayedAircraft = -1;
+    private bool displayedReady;
 
     private void Start()
     {
@@ -20,6 +25,10 @@ public sealed class LobbyReadyPanel : MonoBehaviour
         }
 
         readyButton.onClick.AddListener(ToggleReady);
+        if (aircraftPicker != null)
+        {
+            aircraftPicker.Bind(CycleAircraft);
+        }
     }
 
     private void Update()
@@ -31,6 +40,7 @@ public sealed class LobbyReadyPanel : MonoBehaviour
 
         if (localPlayer == null)
         {
+            displayedAircraft = -1;
             return;
         }
 
@@ -38,6 +48,16 @@ public sealed class LobbyReadyPanel : MonoBehaviour
             localPlayer.ReadyToStart ? "取消准备" : "准备";
 
         var manager = NetworkManager.singleton as DogfightNetworkManager;
+        var catalog = manager != null ? manager.AircraftAppearances : null;
+        if (aircraftPicker != null && catalog != null &&
+            (displayedAircraft != localPlayer.AircraftId || displayedReady != localPlayer.ReadyToStart))
+        {
+            displayedAircraft = localPlayer.AircraftId;
+            displayedReady = localPlayer.ReadyToStart;
+            var entry = catalog.Find(localPlayer.AircraftId);
+            aircraftPicker.Present(entry?.Sprite, entry?.DisplayName ?? "默认机型",
+                displayedReady, catalog.Entries.Count > 1);
+        }
         SessionStateMessage state = manager != null ? manager.ClientSession : default;
         string role = state.IsRoomOwner ? "房主" : "队员";
         string message = $"{role} · 已准备：{state.ReadyCount} / {state.PlayerCount}";
@@ -45,6 +65,23 @@ public sealed class LobbyReadyPanel : MonoBehaviour
         if (countText.text != message)
         {
             countText.text = message;
+        }
+    }
+
+    private void CycleAircraft(int direction)
+    {
+        LobbyNetworkPlayer local = GetLocalPlayer();
+        if (local == null || local.ReadyToStart ||
+            !(NetworkManager.singleton is DogfightNetworkManager manager) ||
+            manager.AircraftAppearances == null)
+        {
+            return;
+        }
+
+        var next = manager.AircraftAppearances.Cycle(local.AircraftId, direction);
+        if (next != null && next.Id != local.AircraftId)
+        {
+            local.RequestAircraft(next.Id);
         }
     }
 

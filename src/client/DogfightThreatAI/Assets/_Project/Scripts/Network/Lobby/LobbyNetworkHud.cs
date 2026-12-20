@@ -3,7 +3,6 @@ using UnityEngine;
 using DogfightThreatAI.Gameplay.Config;
 using DogfightThreatAI.UI.Lobby;
 using DogfightThreatAI.UI.Navigation;
-using UnityEngine.SceneManagement;
 
 public sealed class LobbyNetworkHud : MonoBehaviour
 {
@@ -12,6 +11,8 @@ public sealed class LobbyNetworkHud : MonoBehaviour
     [SerializeField] private LobbyData data;
 
     private bool exiting;
+    private string displayedRoomId;
+    private string displayedRoomLabel;
 
     private void Start()
     {
@@ -46,6 +47,19 @@ public sealed class LobbyNetworkHud : MonoBehaviour
         }
 
         hud.Present(playerCount, data.Capacity);
+        var manager = NetworkManager.singleton as DogfightNetworkManager;
+        string roomId = manager != null ? manager.CurrentRoomId : null;
+        if (roomId != displayedRoomId)
+        {
+            displayedRoomId = roomId;
+            displayedRoomLabel = string.IsNullOrEmpty(roomId) ? null : $"房号 {roomId}";
+        }
+        string connectionLabel = manager != null && manager.IsSpectating
+            ? $"{displayedRoomLabel} · 旁观"
+            : NetworkClient.localPlayer != null
+            ? displayedRoomLabel ?? (NetworkServer.active ? "本机测试" : "服务器直连")
+            : "选择房间";
+        hud.PresentConnection(connectionLabel);
 
         NetworkIdentity localPlayer = NetworkClient.localPlayer;
 
@@ -71,6 +85,10 @@ public sealed class LobbyNetworkHud : MonoBehaviour
     private void ExitLobby()
     {
         if (exiting)
+        {
+            return;
+        }
+        if (NetworkManager.singleton is DogfightNetworkManager owner && owner.ChatBlocksInput)
         {
             return;
         }
@@ -111,7 +129,7 @@ public sealed class LobbyNetworkHud : MonoBehaviour
         // 尚未点击 Host / Client：直接退出，并清理常驻的管理物体。
         exiting = true;
         Destroy(manager.gameObject);
-        SceneManager.LoadSceneAsync(SceneNavigation.StartMenuScene);
+        SceneNavigation.LoadSingleAsync(SceneNavigation.StartMenuScene);
     }
 
     private void OnDestroy()

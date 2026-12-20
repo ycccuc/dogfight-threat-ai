@@ -153,6 +153,7 @@ MonoBehaviour:
   m_EditorClassIdentifier:
   map: {fileID: 11400000, guid: e37aab1fc061770408934e54c1830c83, type: 2}
   targetCamera: {fileID: 1190003246}
+  cameraMargin: 1.2
   sortingOrder: -50
 --- !u!4 &493307951
 Transform:
@@ -557,6 +558,7 @@ MonoBehaviour:
   syncDirection: 0
   syncMode: 0
   syncInterval: 0
+  battleMap: {fileID: 11400000, guid: e37aab1fc061770408934e54c1830c83, type: 2}
   patrolLayout: {fileID: 11400000, guid: 632af1375ae74fc481f27450bcf192b0, type: 2}
   maxHealth: 5
   invulnerabilitySeconds: 0.7

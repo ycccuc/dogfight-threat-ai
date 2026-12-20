@@ -1,6 +1,7 @@
 using System;
 using DogfightThreatAI.Core.AI;
 using DogfightThreatAI.Core.Combat;
+using DogfightThreatAI.Core.Flight;
 using DogfightThreatAI.Core.Input;
 using DogfightThreatAI.Core.Math;
 using DogfightThreatAI.Core.World;
@@ -26,9 +27,11 @@ namespace DogfightThreatAI.Gameplay.InputSource
         PursuitChargeInputSource _source;
         ChaseWorldView _world;
         GunnerPilot _gunner;
+        readonly FlightState?[] _targets = new FlightState?[1];
+        PilotCommand _command;
         int _gunnerLevel = 1;
 
-        public bool WantsFire => _gunner != null && _gunner.WantsFire;
+        public bool WantsFire => _gunner != null && _command.WantsFire;
         public GunnerPilot Gunner => _gunner;
 
         public PlayerController Target => target;
@@ -63,7 +66,7 @@ namespace DogfightThreatAI.Gameplay.InputSource
         public float BoostCooldownRemaining => _source != null ? _source.BoostCooldownRemaining : 0f;
         public bool IsPursuitBoosting => isActiveAndEnabled && _source != null && _source.IsPursuitBoosting;
         public bool IsBoostCoasting => isActiveAndEnabled && _source != null && _source.IsBoostCoasting;
-        public FlightMotionCommand MotionCommand => isActiveAndEnabled && _gunner != null ? _gunner.MotionCommand :
+        public FlightMotionCommand MotionCommand => isActiveAndEnabled && _gunner != null ? _command.Motion :
             isActiveAndEnabled && _source != null ? _source.MotionCommand : FlightMotionCommand.Ordinary();
 
         // 读取旧攻击轨迹的预览点，供表现层绘制。
@@ -102,6 +105,7 @@ namespace DogfightThreatAI.Gameplay.InputSource
             {
                 _gunnerLevel = Mathf.Clamp(level, 1, combat.Difficulties.Length);
                 _gunner.SetProfile(combat.Difficulties[_gunnerLevel - 1].ToSpec());
+                _command = new PilotCommand(default, _gunner.MotionCommand, _gunner.WantsFire);
             }
         }
 
@@ -178,14 +182,17 @@ namespace DogfightThreatAI.Gameplay.InputSource
             if (_gunner == null)
             {
                 _gunnerLevel = Mathf.Clamp(difficultyOverride, 1, combat.Difficulties.Length);
-                var bounds = self.ArenaBounds ?? Bounds2D.Centered(new Vec2(200, 150));
+                var bounds = self.ArenaBounds ?? (target != null ? target.ArenaBounds : null) ??
+                    throw new InvalidOperationException("AI 导航需要有限的地图边界。");
                 var profile = combat.Difficulties[_gunnerLevel - 1].ToSpec();
                 _gunner = new GunnerPilot(new Grid2D(bounds, combat.NavigationCellSize), combat.Weapon, profile);
             }
 
             bool canFight = combat.Status.IsPlayerAlive && combat.Simulation.EnemyHealth > 0 &&
                 target != null && target.IsInitialized && target.isActiveAndEnabled;
-            return _gunner.Tick(self.State, canFight ? target.State : default, canFight, deltaTime);
+            _targets[0] = canFight ? target.State : (FlightState?)null;
+            _command = _gunner.Decide(self.State, _targets, combat.Simulation.EnemyHealth, false, deltaTime);
+            return _command.Input;
         }
 
         // 根据相机视口检查飞机是否完整入屏，供旧攻击规则使用。

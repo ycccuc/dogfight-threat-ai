@@ -1,5 +1,6 @@
 using DogfightThreatAI.Core.Math;
 using DogfightThreatAI.Core.World;
+using DogfightThreatAI.Gameplay.Config;
 using UnityEngine;
 
 namespace DogfightThreatAI.Gameplay.World
@@ -13,7 +14,8 @@ namespace DogfightThreatAI.Gameplay.World
     public sealed class GridDebugView : MonoBehaviour
     {
         [Header("网格配置（必须和逻辑网格一致）")]
-        [Tooltip("世界尺寸。例如 400 × 300")]
+        [SerializeField] BattleMapData battleMap;
+        [Tooltip("未绑定地图时使用的世界尺寸")]
         [SerializeField] Vector2 worldSize = new Vector2(400f, 300f);
 
         [Tooltip("单格边长。例如 4")]
@@ -54,7 +56,8 @@ namespace DogfightThreatAI.Gameplay.World
             {
                 cellSize = 0.01f;
             }
-            _grid = Grid2D.Centered(new Vec2(worldSize.x, worldSize.y), cellSize);
+            _grid = battleMap != null ? new Grid2D(battleMap.Arena, cellSize) :
+                Grid2D.Centered(new Vec2(worldSize.x, worldSize.y), cellSize);
         }
 
         // 在 Scene 视图中绘制细格、主线和战场边界。

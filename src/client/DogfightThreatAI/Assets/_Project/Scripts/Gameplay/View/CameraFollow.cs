@@ -52,7 +52,12 @@ namespace DogfightThreatAI.Gameplay.View
         // 替换当前跟随目标。
         public void SetTarget(Transform t)
         {
+            if (target == t)
+            {
+                return;
+            }
             target = t;
+            _trackedTarget = null;
             _hasLastPosition = false;
         }
 
@@ -74,6 +79,9 @@ namespace DogfightThreatAI.Gameplay.View
                 _trackedTarget = target;
                 _targetView = target.GetComponent<PlayerView>();
                 _hasLastPosition = false;
+                _velocity = Vector3.zero;
+                _lookDirection = Vector3.zero;
+                _lookDirectionVelocity = Vector3.zero;
             }
             Vector3 targetPosition = _targetView != null ? _targetView.RenderPosition : target.position;
 

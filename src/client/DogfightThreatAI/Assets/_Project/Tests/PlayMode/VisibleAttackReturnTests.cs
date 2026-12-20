@@ -50,7 +50,13 @@ namespace DogfightThreatAI.Tests.PlayMode
             return ReturnAndWarn(60f);
         }
 
-        IEnumerator ReturnAndWarn(float startingClock)
+        [UnityTest]
+        public IEnumerator LegacyNarrowViewportStillShowsFullWarning()
+        {
+            return ReturnAndWarn(40f, 5f);
+        }
+
+        IEnumerator ReturnAndWarn(float startingClock, float? overrideSize = null)
         {
             var combat = Object.FindObjectOfType<BattleCombatController>();
             var ai = Object.FindObjectOfType<ChaseAiInputSource>();
@@ -60,7 +66,12 @@ namespace DogfightThreatAI.Tests.PlayMode
             var enemy = combat.Enemy;
             var camera = Camera.main;
             Assert.IsNotNull(camera);
-            Assert.AreEqual(5f, camera.orthographicSize, .001f);
+            Assert.That(camera.orthographic, Is.True);
+            if (overrideSize.HasValue)
+            {
+                camera.orthographicSize = overrideSize.Value;
+            }
+            Assert.That(camera.orthographicSize, Is.GreaterThan(ActualRadius(enemy)));
 
             var input = player.gameObject.AddComponent<BattleTestInputSource>();
             input.DesiredInput = new FlightInput(-1f, 0f);

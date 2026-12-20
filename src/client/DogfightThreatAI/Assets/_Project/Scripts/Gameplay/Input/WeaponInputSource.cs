@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.EventSystems;
 
 namespace DogfightThreatAI.Gameplay.InputSource
 {
@@ -6,6 +7,8 @@ namespace DogfightThreatAI.Gameplay.InputSource
     public sealed class WeaponInputSource : MonoBehaviour
     {
         bool _held, _pending, _requireRelease, _focused = true;
+        bool _mouseAimed;
+        int _focusFrame = -1;
 
         public bool Blocked
         {
@@ -15,9 +18,21 @@ namespace DogfightThreatAI.Gameplay.InputSource
         // 采样射击按键，并把短按缓存到固定步。
         void Update()
         {
-            bool held = UnityEngine.Input.GetKey(KeyCode.J) || UnityEngine.Input.GetMouseButton(0);
-            bool pressed = UnityEngine.Input.GetKeyDown(KeyCode.J) || UnityEngine.Input.GetMouseButtonDown(0);
-            Capture(held, pressed, Blocked || Time.timeScale <= 0 || !_focused);
+            bool blocked = Blocked || Time.timeScale <= 0 || !_focused || !Application.isFocused;
+            bool mouseHeld = UnityEngine.Input.GetMouseButton(0);
+            bool mousePressed = UnityEngine.Input.GetMouseButtonDown(0);
+            bool pointerOverUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+            if (blocked || !mouseHeld || pointerOverUi || Time.frameCount == _focusFrame)
+            {
+                _mouseAimed = false;
+            }
+            else if (mousePressed)
+            {
+                _mouseAimed = true;
+            }
+            bool held = UnityEngine.Input.GetKey(KeyCode.J) || (_mouseAimed && mouseHeld);
+            bool pressed = UnityEngine.Input.GetKeyDown(KeyCode.J) || (_mouseAimed && mousePressed);
+            Capture(held, pressed, blocked);
         }
 
         // 更新持续射击和短按状态，处理暂停与松键门控。
@@ -49,6 +64,8 @@ namespace DogfightThreatAI.Gameplay.InputSource
         void OnApplicationFocus(bool focused)
         {
             _focused = focused;
+            _focusFrame = Time.frameCount;
+            _mouseAimed = false;
             if (!focused)
             {
                 _held = _pending = false;
@@ -60,6 +77,7 @@ namespace DogfightThreatAI.Gameplay.InputSource
         void OnDisable()
         {
             _held = _pending = false;
+            _mouseAimed = false;
             _requireRelease = true;
         }
     }
