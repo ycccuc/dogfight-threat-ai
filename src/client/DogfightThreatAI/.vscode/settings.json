@@ -56,6 +56,7 @@
         "temp/": true,
         "Temp/": true
     },
+    "git.autofetch": false,
     "dotnet.defaultSolution": "DogfightThreatAI.slnx",
     "dotnet.preferCSharpExtension": true
 }
