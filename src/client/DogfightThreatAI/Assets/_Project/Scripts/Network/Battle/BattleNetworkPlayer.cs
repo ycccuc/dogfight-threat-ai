@@ -20,6 +20,7 @@ public sealed class BattleNetworkPlayer : NetworkBehaviour
     [SerializeField] private AircraftData aircraft;
     [SerializeField, Min(.01f)] private float hitRadius = .4f;
     [SerializeField] private SpriteRenderer allyMarker;
+    [SerializeField, Range(0f, 1f)] private float sameAircraftOpponentBrightness = .75f;
 
     [SyncVar] private int seat;
     [SyncVar] private byte aircraftId;
@@ -81,7 +82,7 @@ public sealed class BattleNetworkPlayer : NetworkBehaviour
         visualRenderer.sprite = source.sprite;
         visualRenderer.sharedMaterial = source.sharedMaterial;
         aircraftColor = source.color;
-        visualRenderer.color = new Color(1f, .55f, .46f, aircraftColor.a);
+        visualRenderer.color = aircraftColor;
         visualRenderer.flipX = source.flipX;
         visualRenderer.flipY = source.flipY;
         visualRenderer.sortingLayerID = source.sortingLayerID;
@@ -225,6 +226,11 @@ public sealed class BattleNetworkPlayer : NetworkBehaviour
 
     private void Update()
     {
+        // 旁观端也可能先生成飞机，稍后才激活场景中的对局对象。
+        if (isClient && match == null)
+        {
+            match = FindObjectOfType<NetworkBattleMatch>();
+        }
         if (!isLocalPlayer || weaponInput == null)
         {
             return;
@@ -235,10 +241,6 @@ public sealed class BattleNetworkPlayer : NetworkBehaviour
             weaponInput.Blocked = true;
             localDashPending = localHoldPending = false;
             return;
-        }
-        if (match == null)
-        {
-            match = FindObjectOfType<NetworkBattleMatch>();
         }
         bool controlsActive = match != null && !match.BlocksLocalInput &&
             match.Phase == NetworkRoundPhase.Fighting && Application.isFocused;
@@ -403,15 +405,31 @@ public sealed class BattleNetworkPlayer : NetworkBehaviour
         PresentAircraft();
     }
 
+    private Color ResolveAircraftColor()
+    {
+        // 只有自由对战的参战者需要区分与自己同款的对手。旁观视角始终保留原涂装。
+        if (isLocalPlayer || match == null || match.IsCoop ||
+            NetworkManager.singleton is DogfightNetworkManager { IsSpectating: true })
+        {
+            return aircraftColor;
+        }
+        var pilot = NetworkClient.localPlayer;
+        if (pilot == null || !pilot.TryGetComponent(out BattleNetworkPlayer local) ||
+            local.AircraftId != aircraftId)
+        {
+            return aircraftColor;
+        }
+        float brightness = sameAircraftOpponentBrightness;
+        return aircraftColor * new Color(brightness, brightness, brightness, 1f);
+    }
+
     private void PresentAircraft()
     {
         if (propulsion == null)
         {
             return;
         }
-        var color = isLocalPlayer || (match != null && match.IsCoop)
-            ? aircraftColor : new Color(1f, .55f, .46f, aircraftColor.a);
-        visualRenderer.color = PatrolMissionEffects.CollisionTint(color, collisionUntil - Time.unscaledTime);
+        visualRenderer.color = PatrolMissionEffects.CollisionTint(ResolveAircraftColor(), collisionUntil - Time.unscaledTime);
         if (allyMarker != null)
         {
             allyMarker.enabled = health > 0 && !isLocalPlayer && match != null && match.IsCoop;

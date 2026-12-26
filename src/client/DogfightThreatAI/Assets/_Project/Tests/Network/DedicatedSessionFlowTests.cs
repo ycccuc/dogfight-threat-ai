@@ -188,6 +188,66 @@ public sealed class DedicatedSessionFlowTests
     }
 
     [UnityTest]
+    public IEnumerator OnlyDuelPilotSeesMatchingOpponentDarkened()
+    {
+        yield return SceneManager.LoadSceneAsync(SceneNavigation.LobbyScenePath);
+        manager = UnityEngine.Object.FindObjectOfType<DogfightNetworkManager>();
+        var transport = (KcpTransport)manager.transport;
+        using (var socket = new System.Net.Sockets.UdpClient(0))
+        {
+            transport.Port = (ushort)((System.Net.IPEndPoint)socket.Client.LocalEndPoint).Port;
+        }
+        manager.StartHost();
+        var peer = Connect(transport.Port);
+        var other = Connect(transport.Port);
+        yield return WaitFor(() => peer.State.PlayerCount == 3 && other.State.PlayerCount == 3);
+        var pilot = NetworkClient.localPlayer.GetComponent<LobbyNetworkPlayer>();
+        var lobby = NetworkServer.spawned[peer.PlayerId].GetComponent<LobbyNetworkPlayer>();
+        var different = NetworkServer.spawned[other.PlayerId].GetComponent<LobbyNetworkPlayer>();
+        pilot.RequestAircraft(1);
+        peer.SelectAircraft(lobby, 1);
+        other.SelectAircraft(different, 0);
+        yield return WaitFor(() => pilot.AircraftId == 1 && lobby.AircraftId == 1 && different.AircraftId == 0);
+        foreach (var connection in NetworkServer.connections.Values)
+        {
+            manager.SetLobbyReady(connection, connection.identity.GetComponent<LobbyNetworkPlayer>(), true);
+        }
+        yield return WaitFor(manager.CanStartMatch);
+        manager.StartMatch();
+        yield return WaitFor(() => NetworkClient.spawned.TryGetValue(peer.PlayerId, out var identity) &&
+            identity.GetComponent<BattleNetworkPlayer>() != null &&
+            NetworkClient.spawned.TryGetValue(other.PlayerId, out var otherIdentity) &&
+            otherIdentity.GetComponent<BattleNetworkPlayer>() != null &&
+            UnityEngine.Object.FindObjectOfType<NetworkBattleMatch>()?.Phase == NetworkRoundPhase.Fighting);
+        yield return null;
+        var remote = NetworkClient.spawned[peer.PlayerId].GetComponent<BattleNetworkPlayer>();
+        var otherPlane = NetworkClient.spawned[other.PlayerId].GetComponent<BattleNetworkPlayer>();
+        var local = NetworkClient.localPlayer.GetComponent<BattleNetworkPlayer>();
+        var art = remote.transform.Find("Art").GetComponent<SpriteRenderer>();
+        var original = remote.GetComponent<SpriteRenderer>().color;
+        var sprite = art.sprite;
+        Assert.That(remote.AircraftId, Is.EqualTo(1));
+        Assert.That(sprite, Is.Not.Null);
+        Assert.That(local.transform.Find("Art").GetComponent<SpriteRenderer>().color,
+            Is.EqualTo(local.GetComponent<SpriteRenderer>().color));
+        Assert.That(otherPlane.transform.Find("Art").GetComponent<SpriteRenderer>().color,
+            Is.EqualTo(otherPlane.GetComponent<SpriteRenderer>().color));
+        Assert.That(art.color.grayscale, Is.LessThan(original.grayscale));
+        Assert.That(art.color.a, Is.EqualTo(original.a));
+
+        // 同一架金翼只切换观看身份，避免把换机或重生误当成颜色恢复。
+        var role = typeof(DogfightNetworkManager).GetMethod("SetAdmissionRole",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        role.Invoke(manager, new object[] { false, true });
+        yield return null;
+        Assert.That(art.sprite, Is.SameAs(sprite));
+        Assert.That(art.color, Is.EqualTo(original));
+        role.Invoke(manager, new object[] { false, false });
+        yield return null;
+        Assert.That(art.color, Is.Not.EqualTo(original));
+    }
+
+    [UnityTest]
     public IEnumerator EliminatedCoopPlayerWatchesSurvivingTeammatesUntilResults()
     {
         yield return SceneManager.LoadSceneAsync(SceneNavigation.LobbyScenePath);
@@ -244,6 +304,16 @@ public sealed class DedicatedSessionFlowTests
         Assert.That(teammates, Does.Contain(firstWatched));
         Assert.That(target.GetValue(camera), Is.SameAs(renderTarget.GetValue(firstWatched)));
         var secondWatched = teammates[0] == firstWatched ? teammates[1] : teammates[0];
+        // 模拟客户端先收到飞机、稍后才拿到对局对象的顺序。
+        typeof(BattleNetworkPlayer).GetField("match", fields).SetValue(firstWatched, null);
+        yield return null;
+        var watchedArt = firstWatched.transform.Find("Art").GetComponent<SpriteRenderer>();
+        var originalColor = firstWatched.GetComponent<SpriteRenderer>().color;
+        Assert.That(watchedArt.color, Is.EqualTo(originalColor), "等待对局对象期间也应保留原色");
+        // 让下一轮 Update 重新绑定对局，LateUpdate 再按合作模式刷新队友标记。
+        yield return null;
+        Assert.That(watchedArt.color, Is.EqualTo(originalColor));
+        Assert.That(firstWatched.transform.Find("AllyMarker").GetComponent<SpriteRenderer>().enabled, Is.True);
         Assert.That(observe.Invoke(spectatorCamera, new object[] { local, true, 1 }), Is.SameAs(secondWatched));
         Assert.That(observe.Invoke(spectatorCamera, new object[] { local, true, -1 }), Is.SameAs(firstWatched));
 
