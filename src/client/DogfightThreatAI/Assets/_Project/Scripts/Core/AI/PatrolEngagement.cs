@@ -1,4 +1,5 @@
 using System;
+using DogfightThreatAI.Core.AI.Config;
 using DogfightThreatAI.Core.Config;
 using DogfightThreatAI.Core.Flight;
 using DogfightThreatAI.Core.Math;
@@ -8,14 +9,7 @@ namespace DogfightThreatAI.Core.AI
     /// <summary>根据已确认的观测计算射击窗口，保留本机的开火和撤退计时。</summary>
     internal struct PatrolEngagement
     {
-        const float CloseDistance = 3f;
-        const float MaxAttackDistance = 19f;
-        const float AimToleranceRad = .135f;
-        const float MaxLeadSeconds = .6f;
-        const float LeadScale = .78f;
-        const float RetreatSeconds = 1.9f;
-        const float RetreatCooldownSeconds = 7f;
-
+        readonly EngagementSettings settings;
         readonly WeaponSpec weapon;
         readonly int side;
         float fireCooldown;
@@ -27,9 +21,10 @@ namespace DogfightThreatAI.Core.AI
         internal bool CanShoot { get; private set; }
         internal bool ShouldRetreat { get; private set; }
 
-        internal PatrolEngagement(WeaponSpec weapon, int side)
+        internal PatrolEngagement(WeaponSpec weapon, int side, EngagementSettings settings)
         {
             this = default;
+            this.settings = settings;
             this.weapon = weapon;
             this.side = side;
         }
@@ -46,16 +41,16 @@ namespace DogfightThreatAI.Core.AI
             {
                 var observation = confirmed.Value;
                 float distance = Vec2.Distance(self.Position, observation.Position);
-                float lead = MathF.Min(MaxLeadSeconds, distance / weapon.ProjectileSpeed);
-                Aim = observation.Position + observation.Velocity * lead * LeadScale;
+                float lead = MathF.Min(settings.MaxLeadSeconds, distance / weapon.ProjectileSpeed);
+                Aim = observation.Position + observation.Velocity * lead * settings.LeadScale;
                 float aimError = MathF.Abs(Vec2.NormalizeAngle((Aim - self.Position).AngleRad - self.Heading));
-                tooClose = distance < CloseDistance;
-                CanShoot = distance > CloseDistance &&
-                    distance < MathF.Min(MaxAttackDistance, weapon.ProjectileSpeed * weapon.Lifetime) &&
-                    aimError < AimToleranceRad;
+                tooClose = distance < settings.CloseDistance;
+                CanShoot = distance > settings.CloseDistance &&
+                    distance < MathF.Min(settings.MaxAttackDistance, weapon.ProjectileSpeed * weapon.Lifetime) &&
+                    aimError < settings.AimToleranceRad;
             }
             ShouldRetreat = retreatTime > 0f ||
-                (retreatCooldown <= 0f && (tooClose || (health <= 1 && tookHit)));
+                (retreatCooldown <= 0f && (tooClose || (health <= settings.RetreatHealth && tookHit)));
         }
 
         // 只有行为树实际选中攻击或撤退才消耗冷却。
@@ -63,7 +58,7 @@ namespace DogfightThreatAI.Core.AI
         {
             if (fireCooldown <= 0f)
             {
-                fireCooldown = side < 0 ? 1.25f : 1.55f;
+                fireCooldown = side < 0 ? settings.LeftShotSpacingSeconds : settings.RightShotSpacingSeconds;
                 return true;
             }
             return false;
@@ -79,9 +74,9 @@ namespace DogfightThreatAI.Core.AI
                     away = self.Forward;
                 }
                 var lateral = new Vec2(-away.Y, away.X) * side;
-                retreatPoint = self.Position + away * 9f + lateral * 5f;
-                retreatTime = RetreatSeconds;
-                retreatCooldown = RetreatCooldownSeconds;
+                retreatPoint = self.Position + away * settings.RetreatDistance + lateral * settings.RetreatLateralOffset;
+                retreatTime = settings.RetreatSeconds;
+                retreatCooldown = settings.RetreatCooldownSeconds;
             }
             return retreatPoint;
         }

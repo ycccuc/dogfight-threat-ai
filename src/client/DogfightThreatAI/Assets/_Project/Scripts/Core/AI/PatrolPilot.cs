@@ -1,5 +1,6 @@
 using System;
 using DogfightThreatAI.Core.AI.BehaviorTree;
+using DogfightThreatAI.Core.AI.Config;
 using DogfightThreatAI.Core.Config;
 using DogfightThreatAI.Core.Flight;
 using DogfightThreatAI.Core.Input;
@@ -21,19 +22,17 @@ namespace DogfightThreatAI.Core.AI
     /// <summary>由感知驱动的巡逻驾驶员，只输出飞行和开火意图。</summary>
     public sealed class PatrolPilot : IPilot
     {
-        const float MemorySeconds = 11f;
-        const float AttackSpeedRatio = .86f;
+        readonly float attackSpeedRatio;
         readonly IBehaviorNode<PatrolPilot> tree;
-        readonly PatrolPerception[] contacts;
+        PatrolContacts contacts;
         PatrolNavigation navigation;
         PatrolEngagement engagement;
-        int targetIndex;
         FlightState self;
         Vec2 destination;
         float speed;
 
-        public PatrolPerception Perception => contacts[targetIndex];
-        public PatrolContact ContactFor(int playerIndex) => contacts[playerIndex].Contact;
+        public PatrolPerception Perception => contacts.Current;
+        public PatrolContact ContactFor(int playerIndex) => contacts.ContactFor(playerIndex);
         public PatrolBehavior Behavior { get; private set; }
         public bool WantsFire { get; private set; }
         public FlightMotionCommand Motion => FlightMotionCommand.SpeedOverride(speed, navigation.TurnRate);
@@ -43,15 +42,20 @@ namespace DogfightThreatAI.Core.AI
 
         public PatrolPilot(Bounds2D arena, Vec2 center, Vec2[] waypoints, int side,
             AircraftSpec aircraft, WeaponSpec weapon, float sightRange, float sightHalfAngle, int players = 1)
+            : this(arena, center, waypoints, side, aircraft, weapon,
+                PatrolProfile.WithSight(sightRange, sightHalfAngle), players)
         {
+        }
+
+        public PatrolPilot(Bounds2D arena, Vec2 center, Vec2[] waypoints, int side,
+            AircraftSpec aircraft, WeaponSpec weapon, PatrolProfile profile, int players = 1)
+        {
+            profile.EnsureInitialized();
+            attackSpeedRatio = profile.Engagement.AttackSpeedRatio;
             int searchSide = side < 0 ? -1 : 1;
-            navigation = new PatrolNavigation(arena, center, waypoints, searchSide, aircraft);
-            engagement = new PatrolEngagement(weapon, searchSide);
-            contacts = new PatrolPerception[players];
-            for (int i = 0; i < contacts.Length; i++)
-            {
-                contacts[i] = new PatrolPerception(sightRange, sightHalfAngle, MemorySeconds);
-            }
+            navigation = new PatrolNavigation(arena, center, waypoints, searchSide, aircraft, profile.Navigation);
+            engagement = new PatrolEngagement(weapon, searchSide, profile.Engagement);
+            contacts = new PatrolContacts(players, profile.Perception);
             tree = CreateBehaviorTree();
         }
 
@@ -63,7 +67,7 @@ namespace DogfightThreatAI.Core.AI
                 Branch(p => p.engagement.CanShoot, p => p.Attack()),
                 Branch(p => p.HasTarget, p => p.Chase()),
                 Branch(p => p.Perception.Contact == PatrolContact.Lost &&
-                    p.Perception.TimeSinceSeen < PatrolNavigation.BlindPursuitSeconds, p => p.FollowLastHeading()),
+                    p.Perception.TimeSinceSeen < p.navigation.BlindPursuitSeconds, p => p.FollowLastHeading()),
                 Branch(p => p.Perception.Contact == PatrolContact.Lost, p => p.Search()),
                 Branch(p => p.Perception.Contact == PatrolContact.Suspicious, p => p.Investigate()),
                 Run(p => p.Patrol()));
@@ -79,20 +83,21 @@ namespace DogfightThreatAI.Core.AI
                 return NodeStatus.Running;
             });
 
+        internal void HearShot(int playerIndex, Vec2 listener, Vec2 origin) =>
+            contacts.HearShot(playerIndex, listener, origin);
+
+        internal void HearImpact(Vec2 position, Vec2 direction) => contacts.HearImpact(position, direction);
+
         public FlightInput Tick(in FlightState current, in FlightState target,
             int currentHealth, bool tookHit, float dt)
         {
-            Perception.Observe(current, target, dt);
+            contacts.ObserveSelected(current, target, dt);
             return Plan(current, currentHealth, tookHit, dt);
         }
 
         public PilotCommand Decide(in FlightState self, ReadOnlySpan<FlightState?> targets,
             int health, bool tookHit, float dt)
         {
-            if (targets.Length != contacts.Length)
-            {
-                throw new ArgumentException("One target slot per player is required.", nameof(targets));
-            }
             var input = TickTeam(self, targets, health, tookHit, dt);
             return new PilotCommand(input, Motion, WantsFire);
         }
@@ -100,30 +105,8 @@ namespace DogfightThreatAI.Core.AI
         public FlightInput TickTeam(in FlightState current, ReadOnlySpan<FlightState?> targets,
             int currentHealth, bool tookHit, float dt)
         {
-            for (int i = 0; i < contacts.Length; i++)
-            {
-                contacts[i].Observe(current, targets[i], dt);
-            }
-            int previous = targetIndex;
-            targetIndex = SelectTarget();
-            return Plan(current, currentHealth, tookHit, dt, previous != targetIndex);
-        }
-
-        // 同级接触保持当前目标，只有更高优先级的接触才切换席位。
-        int SelectTarget()
-        {
-            int next = targetIndex;
-            int priority = PatrolPerception.Priority(contacts[next].Contact);
-            for (int i = 0; i < contacts.Length; i++)
-            {
-                int candidate = PatrolPerception.Priority(contacts[i].Contact);
-                if (candidate > priority)
-                {
-                    next = i;
-                    priority = candidate;
-                }
-            }
-            return next;
+            bool targetChanged = contacts.Observe(current, targets, dt);
+            return Plan(current, currentHealth, tookHit, dt, targetChanged);
         }
 
         FlightInput Plan(in FlightState current, int health, bool tookHit, float dt, bool targetChanged = false)
@@ -160,7 +143,7 @@ namespace DogfightThreatAI.Core.AI
         void Attack()
         {
             Go(PatrolBehavior.Attack, engagement.Aim,
-                MathF.Max(navigation.Cruise, navigation.PursuitSpeed * AttackSpeedRatio));
+                MathF.Max(navigation.Cruise, navigation.PursuitSpeed * attackSpeedRatio));
             WantsFire = engagement.RequestFire();
         }
 

@@ -1,0 +1,59 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c8c1073661c841440b8eb0496830e241, type: 3}
+  m_Name: DefaultPatrol
+  m_EditorClassIdentifier:
+  perception:
+    SightRange: 27
+    SightHalfAngleDegrees: 57
+    MemorySeconds: 11
+    HearingRange: 14
+    ImpactClueDistance: 6
+    HearingClueSeconds: 3
+    VisualClueSeconds: 1.4
+    ClueCellSize: 4
+    EvidenceAfterLoss: 0.45
+    EvidenceDecayPerSecond: 0.8
+    BaseEvidencePerSecond: 0.65
+    ProximityBonusPerSecond: 1.65
+    AlignmentBonusPerSecond: 0.8
+  navigation:
+    OuterRouteRatio: 0.78
+    InnerRouteRatio: 0.57
+    LeashMargin: 48
+    ResumeRadiusRatio: 0.65
+    WaypointRadius: 2.5
+    SearchRadius: 3
+    TurnResponseSeconds: 0.23
+    BlindPursuitSeconds: 2.6
+    TurnRateDegPerSec: 95
+    PursuitSpeed: 8.2
+    CruiseSpeed: 4.4
+    InvestigationOffset: 5
+    SearchLateralOffset: 7
+    SearchForwardOffset: 3
+    SearchDiagonalForwardOffset: 6
+    MinPredictionSpeed: 1
+  engagement:
+    CloseDistance: 3
+    MaxAttackDistance: 19
+    AimToleranceRad: 0.135
+    MaxLeadSeconds: 0.6
+    LeadScale: 0.78
+    AttackSpeedRatio: 0.86
+    LeftShotSpacingSeconds: 1.25
+    RightShotSpacingSeconds: 1.55
+    RetreatHealth: 1
+    RetreatSeconds: 1.9
+    RetreatCooldownSeconds: 7
+    RetreatDistance: 9
+    RetreatLateralOffset: 5

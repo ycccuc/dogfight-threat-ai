@@ -1,5 +1,6 @@
 using System;
 using DogfightThreatAI.Core.AI;
+using DogfightThreatAI.Core.AI.Config;
 using DogfightThreatAI.Core.Config;
 using DogfightThreatAI.Core.Flight;
 using DogfightThreatAI.Core.Math;
@@ -36,7 +37,6 @@ namespace DogfightThreatAI.Core.Combat
     {
         public const int PlayerSeat = 1;
         const float EnemyRadius = .42f;
-        const float HearingRange = 14f;
         public const float PickupRadius = 1.4f;
 
         readonly PatrolSector[] sectors;
@@ -78,7 +78,16 @@ namespace DogfightThreatAI.Core.Combat
         public PatrolMission(Bounds2D arena, WeaponSpec weapon, AircraftSpec enemyAircraft,
             PatrolSector[] sectors, int playerHealth, int enemyHealth, float sightRange, float sightHalfAngle,
             Vec2[] pickups = null, int playerCount = 1)
+            : this(arena, weapon, enemyAircraft, sectors, playerHealth, enemyHealth,
+                PatrolProfile.WithSight(sightRange, sightHalfAngle), pickups, playerCount)
         {
+        }
+
+        public PatrolMission(Bounds2D arena, WeaponSpec weapon, AircraftSpec enemyAircraft,
+            PatrolSector[] sectors, int playerHealth, int enemyHealth, PatrolProfile profile,
+            Vec2[] pickups = null, int playerCount = 1)
+        {
+            profile.EnsureInitialized();
             if (sectors == null || sectors.Length == 0)
             {
                 throw new ArgumentException("At least one patrol sector is required.", nameof(sectors));
@@ -121,11 +130,11 @@ namespace DogfightThreatAI.Core.Combat
                 var sector = this.sectors[sectorIndex];
                 for (int member = 0; member < sector.EnemyCount; member++, index++)
                 {
-                    Vec2[] route = MakeRoute(sector, member);
+                    Vec2[] route = MakeRoute(sector, member, profile.Navigation);
                     var spawn = FlightState.At(route[0], (route[1] - route[0]).AngleRad);
                     frames[index + playerCount] = new AircraftCombatFrame(spawn, spawn, EnemyRadius, false);
                     pilots[index] = new PatrolPilot(arena, sector.Center, route,
-                        member % 2 == 0 ? -1 : 1, enemyAircraft, weapon, sightRange, sightHalfAngle, playerCount);
+                        member % 2 == 0 ? -1 : 1, enemyAircraft, weapon, profile, playerCount);
                     sectorIndices[index] = sectorIndex;
                     factions[index + playerCount] = 1;
                     health[index + playerCount] = enemyHealth;
@@ -135,11 +144,11 @@ namespace DogfightThreatAI.Core.Combat
                 aircraftCollisions: true);
         }
 
-        static Vec2[] MakeRoute(in PatrolSector sector, int member)
+        static Vec2[] MakeRoute(in PatrolSector sector, int member, in NavigationSettings settings)
         {
             const int points = 8;
             var route = new Vec2[points];
-            float radius = member % 2 == 0 ? .78f : .57f;
+            float radius = member % 2 == 0 ? settings.OuterRouteRatio : settings.InnerRouteRatio;
             for (int i = 0; i < route.Length; i++)
             {
                 float angle = 2f * MathF.PI * (i / (float)points + member / (float)sector.EnemyCount);
@@ -260,32 +269,7 @@ namespace DogfightThreatAI.Core.Combat
                     CollectAlongRoute(frames[i], i + 1);
                 }
             }
-            for (int i = 0; i < EnemyCount; i++)
-            {
-                tookHit[i] = EnemyHealth(i) < healthBefore[i];
-                if (tookHit[i] && EnemyHealth(i) > 0)
-                {
-                    // 遭到攻击只获知来袭方向附近的线索，远距离受击不会暴露玩家坐标。
-                    Vec2 impact = EnemyFrame(i).Current.Position;
-                    Vec2 direction = Combat.ImpactDirection(i + PlayerCount + 1);
-                    pilots[i].Perception.Hear(impact + direction * 6f);
-                }
-            }
-            foreach (var shot in Combat.Fired)
-            {
-                if (shot.OwnerId > PlayerCount)
-                {
-                    continue;
-                }
-                for (int i = 0; i < EnemyCount; i++)
-                {
-                    if (EnemyHealth(i) > 0 &&
-                        (EnemyFrame(i).Current.Position - shot.Position).SqrMagnitude <= HearingRange * HearingRange)
-                    {
-                        pilots[i].Perception.Hear(shot.Position);
-                    }
-                }
-            }
+            DeliverCombatClues();
 
             if (PlayersRemaining == 0)
             {
@@ -294,6 +278,39 @@ namespace DogfightThreatAI.Core.Combat
             else if (EnemiesRemaining == 0)
             {
                 Outcome = MissionOutcome.Victory;
+            }
+        }
+
+        // 结算后投递本步实际发生的事件。警戒提示立即可读，行为在下一步更新。
+        void DeliverCombatClues()
+        {
+            for (int i = 0; i < EnemyCount; i++)
+            {
+                int health = EnemyHealth(i);
+                tookHit[i] = health < healthBefore[i];
+                if (tookHit[i] && health > 0)
+                {
+                    int enemySeat = i + PlayerCount + 1;
+                    pilots[i].HearImpact(EnemyFrame(i).Current.Position, Combat.ImpactDirection(enemySeat));
+                }
+            }
+
+            var fired = Combat.Fired;
+            for (int j = 0; j < fired.Count; j++)
+            {
+                var shot = fired[j];
+                if (shot.OwnerId < 1 || shot.OwnerId > PlayerCount)
+                {
+                    continue;
+                }
+                int playerIndex = shot.OwnerId - 1;
+                for (int i = 0; i < EnemyCount; i++)
+                {
+                    if (EnemyHealth(i) > 0)
+                    {
+                        pilots[i].HearShot(playerIndex, EnemyFrame(i).Current.Position, shot.Position);
+                    }
+                }
             }
         }
 

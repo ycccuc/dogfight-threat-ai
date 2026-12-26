@@ -1,4 +1,5 @@
 using System;
+using DogfightThreatAI.Core.AI.Config;
 using DogfightThreatAI.Core.Flight;
 using DogfightThreatAI.Core.Math;
 
@@ -15,15 +16,8 @@ namespace DogfightThreatAI.Core.AI
     /// <summary>感知只在视锥内积累确认。失联时保留最后一次确认的飞行状态。</summary>
     public sealed class PatrolPerception
     {
-        const float HearingClueSeconds = 3f;
-        const float VisualClueSeconds = 1.4f;
-        const float ClueCellSize = 4f;
-        const float EvidenceAfterLoss = .45f;
-        const float EvidenceDecayPerSecond = .8f;
-
-        readonly float range;
+        readonly PerceptionSettings settings;
         readonly float coneDot;
-        readonly float searchSeconds;
         float visualEvidence;
         float memoryRemaining;
         float clueRemaining;
@@ -32,28 +26,34 @@ namespace DogfightThreatAI.Core.AI
         public float VisualEvidence => visualEvidence;
         public FlightState LastSeen { get; private set; }
         public Vec2 Clue { get; private set; }
-        public float TimeSinceSeen => searchSeconds - memoryRemaining;
+        public float TimeSinceSeen => settings.MemorySeconds - memoryRemaining;
 
         internal static int Priority(PatrolContact contact) => contact == PatrolContact.Confirmed ? 3 :
             contact == PatrolContact.Lost ? 2 : contact == PatrolContact.Suspicious ? 1 : 0;
 
         public PatrolPerception(float range, float halfAngleDegrees, float searchSeconds)
         {
-            if (!(range > 0f) || !(halfAngleDegrees > 0f && halfAngleDegrees < 180f) ||
-                !(searchSeconds > 0f))
-            {
-                throw new ArgumentOutOfRangeException(nameof(range));
-            }
-            this.range = range;
-            coneDot = MathF.Cos(halfAngleDegrees * MathF.PI / 180f);
-            this.searchSeconds = searchSeconds;
+            settings = PerceptionSettings.WithSight(range, halfAngleDegrees, searchSeconds);
+            settings.Validate();
+            coneDot = ConeDot(halfAngleDegrees);
+        }
+
+        internal PatrolPerception(PerceptionSettings settings)
+        {
+            this.settings = settings;
+            coneDot = ConeDot(settings.SightHalfAngleDegrees);
+        }
+
+        static float ConeDot(float halfAngleDegrees)
+        {
+            return MathF.Cos(halfAngleDegrees * MathF.PI / 180f);
         }
 
         // 声音只产生区域线索，不能触发确认或刷新已确认的目标位置。
         public void Hear(Vec2 origin)
         {
             Clue = CoarsePosition(origin);
-            clueRemaining = HearingClueSeconds;
+            clueRemaining = settings.HearingClueSeconds;
             if (Contact == PatrolContact.None)
             {
                 Contact = PatrolContact.Suspicious;
@@ -68,23 +68,28 @@ namespace DogfightThreatAI.Core.AI
                 if (visualEvidence >= 1f || Contact == PatrolContact.Confirmed)
                 {
                     LastSeen = observation.Value;
-                    memoryRemaining = searchSeconds;
+                    memoryRemaining = settings.MemorySeconds;
                     Contact = PatrolContact.Confirmed;
                     return;
                 }
                 Clue = CoarsePosition(observation.Value.Position);
-                clueRemaining = VisualClueSeconds;
+                clueRemaining = settings.VisualClueSeconds;
             }
             else
             {
                 // 失联后保留部分证据，重回视锥时仍需确认。
                 if (Contact == PatrolContact.Confirmed)
                 {
-                    visualEvidence = EvidenceAfterLoss;
+                    visualEvidence = settings.EvidenceAfterLoss;
                 }
-                visualEvidence = MathF.Max(0f, visualEvidence - dt * EvidenceDecayPerSecond);
+                visualEvidence = MathF.Max(0f, visualEvidence - dt * settings.EvidenceDecayPerSecond);
             }
 
+            AdvanceMemory(dt);
+        }
+
+        internal void AdvanceMemory(float dt)
+        {
             memoryRemaining = MathF.Max(0f, memoryRemaining - dt);
             clueRemaining = MathF.Max(0f, clueRemaining - dt);
             Contact = memoryRemaining > 0f ? PatrolContact.Lost :
@@ -96,7 +101,7 @@ namespace DogfightThreatAI.Core.AI
             var offset = position - self.Position;
             distance = offset.Magnitude;
             dot = 1f;
-            if (!(distance <= range))
+            if (!(distance <= settings.SightRange))
             {
                 return false;
             }
@@ -109,15 +114,16 @@ namespace DogfightThreatAI.Core.AI
 
         void AccumulateEvidence(float distance, float dot, float dt)
         {
-            float closeness = 1f - distance / range;
+            float closeness = 1f - distance / settings.SightRange;
             float alignment = MathF.Min(1f, (dot - coneDot) / (1f - coneDot));
             visualEvidence = MathF.Min(1f, visualEvidence +
-                dt * (.65f + 1.65f * closeness + .8f * alignment));
+                dt * (settings.BaseEvidencePerSecond + settings.ProximityBonusPerSecond * closeness +
+                    settings.AlignmentBonusPerSecond * alignment));
         }
 
-        static float CellCenter(float value) =>
-            MathF.Floor(value / ClueCellSize) * ClueCellSize + ClueCellSize * .5f;
+        float CellCenter(float value) =>
+            MathF.Floor(value / settings.ClueCellSize) * settings.ClueCellSize + settings.ClueCellSize * .5f;
 
-        static Vec2 CoarsePosition(Vec2 point) => new Vec2(CellCenter(point.X), CellCenter(point.Y));
+        Vec2 CoarsePosition(Vec2 point) => new Vec2(CellCenter(point.X), CellCenter(point.Y));
     }
 }

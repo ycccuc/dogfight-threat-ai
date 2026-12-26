@@ -36,5 +36,4 @@ MonoBehaviour:
     position: {x: 57, y: 79}
   playerHealth: 5
   enemyHealth: 2
-  sightRange: 27
-  sightHalfAngle: 57
+  patrolProfile: {fileID: 11400000, guid: 4321c44577bb4c046b779d79935c4430, type: 2}

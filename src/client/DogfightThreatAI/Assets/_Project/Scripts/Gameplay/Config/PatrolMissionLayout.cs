@@ -30,9 +30,9 @@ namespace DogfightThreatAI.Gameplay.Config
         [SerializeField] Pickup[] pickups;
         [SerializeField, Min(1)] int playerHealth = 5;
         [SerializeField, Min(1)] int enemyHealth = 2;
-        [SerializeField, Min(1)] float sightRange = 27f;
-        [SerializeField, Range(1, 179)] float sightHalfAngle = 57f;
+        [SerializeField] PatrolProfileData patrolProfile;
 
+        public PatrolProfileData PatrolProfile => patrolProfile;
         public AircraftData EnemyAircraft => enemyAircraft;
         public WeaponData Weapon => weapon;
         public Sector[] Sectors => sectors;
@@ -40,13 +40,17 @@ namespace DogfightThreatAI.Gameplay.Config
         public int PlayerHealth => playerHealth;
         public int EnemyHealth => enemyHealth;
         public bool IsConfigured => enemyAircraft != null && enemyAircraft.BodySprite != null &&
-            weapon != null && sectors != null && sectors.Length > 0 && pickups != null;
+            weapon != null && patrolProfile != null && sectors != null && sectors.Length > 0 && pickups != null;
 
         public PatrolMission CreateMission(Bounds2D arena, int players = 1)
         {
+            if (patrolProfile == null)
+            {
+                throw new InvalidOperationException("Patrol mission requires a patrol profile.");
+            }
             var areas = Array.ConvertAll(sectors, s => new PatrolSector(s.center.ToCore(), s.halfSize.ToCore(), s.enemies));
             return new PatrolMission(arena, weapon.ToSpec(), AircraftSpecAdapter.ToSpec(enemyAircraft),
-                areas, playerHealth, enemyHealth, sightRange, sightHalfAngle, PickupPoints(), players);
+                areas, playerHealth, enemyHealth, patrolProfile.ToSpec(), PickupPoints(), players);
         }
 
         public Vec2[] PickupPoints() => Array.ConvertAll(pickups, p => p.position.ToCore());

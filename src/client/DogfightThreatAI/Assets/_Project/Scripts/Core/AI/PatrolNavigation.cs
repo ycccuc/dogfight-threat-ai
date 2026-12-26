@@ -1,4 +1,5 @@
 using System;
+using DogfightThreatAI.Core.AI.Config;
 using DogfightThreatAI.Core.Config;
 using DogfightThreatAI.Core.Flight;
 using DogfightThreatAI.Core.Input;
@@ -9,12 +10,8 @@ namespace DogfightThreatAI.Core.AI
     /// <summary>每架敌机独立维护巡逻航点、返航状态和失联搜索进度。</summary>
     internal struct PatrolNavigation
     {
-        const float LeashMargin = 48f;
-        const float ResumeRadiusRatio = .65f;
-        const float WaypointRadius = 2.5f;
-        const float SearchRadius = 3f;
-        const float TurnResponseSeconds = .23f;
-        internal const float BlindPursuitSeconds = 2.6f;
+        readonly NavigationSettings settings;
+        internal float BlindPursuitSeconds => settings.BlindPursuitSeconds;
 
         readonly Bounds2D arena;
         readonly Vec2[] waypoints;
@@ -30,7 +27,8 @@ namespace DogfightThreatAI.Core.AI
         internal readonly float TurnRate;
         internal bool Returning { get; private set; }
 
-        internal PatrolNavigation(Bounds2D arena, Vec2 center, Vec2[] waypoints, int side, AircraftSpec aircraft)
+        internal PatrolNavigation(Bounds2D arena, Vec2 center, Vec2[] waypoints, int side,
+            AircraftSpec aircraft, NavigationSettings settings)
         {
             if (waypoints == null || waypoints.Length < 2)
             {
@@ -38,6 +36,7 @@ namespace DogfightThreatAI.Core.AI
             }
 
             this = default;
+            this.settings = settings;
             this.arena = arena;
             Center = center;
             this.waypoints = (Vec2[])waypoints.Clone();
@@ -47,10 +46,10 @@ namespace DogfightThreatAI.Core.AI
             {
                 patrolRadius = MathF.Max(patrolRadius, Vec2.Distance(center, point));
             }
-            leash = patrolRadius + LeashMargin;
-            TurnRate = MathF.Min(95f, aircraft.TurnRateDegPerSec);
-            PursuitSpeed = MathF.Min(aircraft.MaxSpeed, 8.2f);
-            Cruise = MathF.Min(PursuitSpeed, 4.4f);
+            leash = patrolRadius + settings.LeashMargin;
+            TurnRate = MathF.Min(settings.TurnRateDegPerSec, aircraft.TurnRateDegPerSec);
+            PursuitSpeed = MathF.Min(aircraft.MaxSpeed, settings.PursuitSpeed);
+            Cruise = MathF.Min(PursuitSpeed, settings.CruiseSpeed);
         }
 
         internal void Update(Vec2 position, PatrolContact contact, bool targetChanged)
@@ -61,12 +60,12 @@ namespace DogfightThreatAI.Core.AI
                 searchLeg = 0;
             }
             wasLost = lost;
-            Returning = Vec2.Distance(Center, position) > (Returning ? leash * ResumeRadiusRatio : leash);
+            Returning = Vec2.Distance(Center, position) > (Returning ? leash * settings.ResumeRadiusRatio : leash);
         }
 
         internal Vec2 NextWaypoint(Vec2 position)
         {
-            if (Vec2.Distance(position, waypoints[waypoint]) <= WaypointRadius)
+            if (Vec2.Distance(position, waypoints[waypoint]) <= settings.WaypointRadius)
             {
                 waypoint = (waypoint + 1) % waypoints.Length;
             }
@@ -75,9 +74,9 @@ namespace DogfightThreatAI.Core.AI
 
         internal Vec2 Investigate(in FlightState self, Vec2 clue)
         {
-            if (Vec2.Distance(clue, self.Position) < SearchRadius)
+            if (Vec2.Distance(clue, self.Position) < settings.SearchRadius)
             {
-                clue += new Vec2(-self.Forward.Y, self.Forward.X) * (side * 5f);
+                clue += new Vec2(-self.Forward.Y, self.Forward.X) * (side * settings.InvestigationOffset);
             }
             return clue;
         }
@@ -85,7 +84,7 @@ namespace DogfightThreatAI.Core.AI
         internal Vec2 LastKnownRouteEnd(in FlightState last)
         {
             Vec2 velocity = last.Velocity;
-            return last.Position + (velocity.SqrMagnitude > 1f
+            return last.Position + (velocity.SqrMagnitude > settings.MinPredictionSpeed * settings.MinPredictionSpeed
                 ? velocity.Normalized * MathF.Min(velocity.Magnitude, PursuitSpeed)
                 : last.Forward * Cruise) * BlindPursuitSeconds;
         }
@@ -96,7 +95,7 @@ namespace DogfightThreatAI.Core.AI
             Vec2 forward = last.Forward;
             Vec2 lateral = new Vec2(-forward.Y, forward.X) * side;
             Vec2 point = SearchPoint(predicted, forward, lateral);
-            if (Vec2.Distance(position, point) < SearchRadius)
+            if (Vec2.Distance(position, point) < settings.SearchRadius)
             {
                 searchLeg = (searchLeg + 1) % 3;
                 point = SearchPoint(predicted, forward, lateral);
@@ -108,9 +107,12 @@ namespace DogfightThreatAI.Core.AI
         {
             if (searchLeg == 1)
             {
-                return predicted + lateral * 7f + forward * 6f;
+                return predicted + lateral * settings.SearchLateralOffset +
+                    forward * settings.SearchDiagonalForwardOffset;
             }
-            return searchLeg == 2 ? predicted - lateral * 7f : predicted + forward * 3f;
+            return searchLeg == 2
+                ? predicted - lateral * settings.SearchLateralOffset
+                : predicted + forward * settings.SearchForwardOffset;
         }
 
         internal FlightInput Steer(in FlightState self, Vec2 destination)
@@ -118,7 +120,7 @@ namespace DogfightThreatAI.Core.AI
             var delta = arena.Clamp(destination) - self.Position;
             float error = delta.SqrMagnitude > .01f
                 ? Vec2.NormalizeAngle(delta.AngleRad - self.Heading) : 0f;
-            float steer = error / MathF.Max(.1f, TurnRate * MathF.PI / 180f * TurnResponseSeconds);
+            float steer = error / MathF.Max(.1f, TurnRate * MathF.PI / 180f * settings.TurnResponseSeconds);
             return new FlightInput(1f, MathF.Max(-1f, MathF.Min(1f, steer)));
         }
     }
